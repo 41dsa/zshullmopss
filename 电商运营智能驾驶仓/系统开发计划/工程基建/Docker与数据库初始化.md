@@ -6,7 +6,7 @@
 | 功能 | Docker与数据库初始化 |
 | 优先级 | P0 |
 | 建议周次 | W0 |
-| 状态 | 未开始 |
+| 状态 | Done |
 | 对齐 | README 基础设施；详细设计 §1 24 表 |
 
 ---
@@ -67,5 +67,11 @@
 
 ## 7. 完成记录
 
-- Done：
+- Done：2026-08-10 验收通过
 - 摘要：
+  1. 已新增 `docker-compose.yml`（PostgreSQL 15 + Redis 7，项目名 `cockpit`）
+  2. 已新增 `database/schema.sql`（24 张表，对齐详细设计）
+  3. 已新增 `database/seed.sql`（四角色、四演示账号、指标口径、AI 配置）
+  4. 已新增 `database/README.md`（启动/重建/自检说明）
+  5. 本地已验证：`table_count=24`，角色/用户种子齐全，Redis `PONG`
+  6. 生产说明：Redis/Postgres 生产用托管或编排服务，不必在应用机手装

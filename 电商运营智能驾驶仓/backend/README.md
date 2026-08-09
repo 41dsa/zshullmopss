@@ -1,0 +1,46 @@
+# Backend（NestJS）
+
+## 本机需要准备
+
+| 依赖 | 用途 | 是否手装 | 说明 |
+| --- | --- | --- | --- |
+| Node.js 20+ | 运行 NestJS | **需要手装一次** | 推荐 [nvm](https://github.com/nvm-sh/nvm) 或官网安装包 |
+| Docker | Postgres / Redis | **需要手装一次** | Docker Desktop；库与缓存不手装 Redis/Postgres |
+| npm | 包管理 | 随 Node 自带 | — |
+
+### Node.js 安装（macOS 示例）
+
+```bash
+# 方式 A：官方安装包
+# https://nodejs.org/ 下载 LTS
+
+# 方式 B：nvm
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
+nvm install 20
+nvm use 20
+node -v   # 期望 v20+
+```
+
+## 启动
+
+```bash
+# 1) 基础设施（仓库根目录）
+cd 电商运营智能驾驶仓
+docker compose up -d
+
+# 2) 后端
+cd backend
+cp .env.example .env   # 若尚无 .env
+npm install
+npm run start:dev
+```
+
+服务地址：`http://localhost:3000/api/v1`
+
+健康检查：`GET /api/v1/health`
+
+## 生产注意
+
+- `TypeORM synchronize=false`，迁移/建表走 `database/schema.sql`
+- DB/Redis 使用托管或 K8s 服务，通过环境变量注入，勿提交 `.env`
+- `JWT_SECRET` / `CREDENTIALS_KEY` / `AGENT_WORKER_TOKEN` 生产必须轮换为高强度随机值
