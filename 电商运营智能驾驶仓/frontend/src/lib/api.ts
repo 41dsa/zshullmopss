@@ -1,4 +1,12 @@
-import type { ApiEnvelope, AuthUser } from '@/types'
+import type { ApiEnvelope, AuthUser, RoleCode } from '@/types'
+
+export interface MemberUser {
+  id: number
+  username: string
+  displayName: string
+  status: number
+  roleCodes: RoleCode[]
+}
 
 // 开发默认走同源（Vite proxy → Nest）；生产通过 VITE_API_BASE 指向网关
 const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '')
@@ -75,6 +83,57 @@ export async function fetchMe(): Promise<AuthUser> {
     return user
   }
   return request<AuthUser>('/api/v1/auth/me')
+}
+
+export async function fetchUsers(params?: {
+  keyword?: string
+  page?: number
+  pageSize?: number
+}): Promise<{ list: MemberUser[]; total: number }> {
+  const page = params?.page ?? 1
+  const pageSize = params?.pageSize ?? 50
+  if (USE_MOCK) {
+    await delay(200)
+    const all = Object.values(MOCK_USERS).map((item) => ({
+      id: item.user.id,
+      username: item.user.username,
+      displayName: item.user.displayName,
+      status: 1,
+      roleCodes: item.user.roleCodes,
+    }))
+    const keyword = params?.keyword?.trim().toLowerCase()
+    const filtered = keyword
+      ? all.filter(
+          (item) =>
+            item.username.toLowerCase().includes(keyword) ||
+            item.displayName.toLowerCase().includes(keyword),
+        )
+      : all
+    return { list: filtered, total: filtered.length }
+  }
+
+  const search = new URLSearchParams({
+    page: String(page),
+    pageSize: String(pageSize),
+  })
+  if (params?.keyword?.trim()) {
+    search.set('keyword', params.keyword.trim())
+  }
+  return request<{ list: MemberUser[]; total: number }>(`/api/v1/users?${search.toString()}`)
+}
+
+export async function updateUserRoles(
+  userId: number,
+  roleCodes: RoleCode[],
+): Promise<{ userId: number; roleCodes: RoleCode[] }> {
+  if (USE_MOCK) {
+    await delay(200)
+    return { userId, roleCodes }
+  }
+  return request<{ userId: number; roleCodes: RoleCode[] }>(`/api/v1/users/${userId}/roles`, {
+    method: 'PUT',
+    body: JSON.stringify({ roleCodes }),
+  })
 }
 
 async function request<T>(path: string, options: RequestInit & { auth?: boolean } = {}): Promise<T> {

@@ -54,6 +54,20 @@ curl -s http://localhost:3000/api/v1/auth/me \
 
 演示账号见仓库根 README（密码均为 `Passw0rd!`）。
 
+### 成员与角色
+
+```bash
+# 列表（ops_lead / admin）
+curl -s "http://localhost:3000/api/v1/users?page=1&pageSize=20" \
+  -H "Authorization: Bearer TOKEN"
+
+# 分配角色（仅 admin）
+curl -s -X PUT http://localhost:3000/api/v1/users/3/roles \
+  -H "Authorization: Bearer TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"roleCodes":["operator"]}'
+```
+
 ## 生产注意
 
 - `TypeORM synchronize=false`，迁移/建表走 `database/schema.sql`

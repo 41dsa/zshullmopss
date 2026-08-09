@@ -1,4 +1,4 @@
-import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ROLES_KEY, RoleCode } from './roles.decorator';
 
@@ -16,6 +16,11 @@ export class RolesGuard implements CanActivate {
     }
     const request = context.switchToHttp().getRequest<{ user?: { roleCodes?: string[] } }>();
     const roleCodes = request.user?.roleCodes ?? [];
-    return required.some((role) => roleCodes.includes(role));
+    // 多角色取并集：具备任一所需角色即通过
+    const allowed = required.some((role) => roleCodes.includes(role));
+    if (!allowed) {
+      throw new ForbiddenException('权限不足');
+    }
+    return true;
   }
 }

@@ -1,13 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAuth } from '@/auth/AuthContext'
+import { fetchUsers, updateUserRoles, type MemberUser } from '@/lib/api'
+import type { RoleCode } from '@/types'
 
 type SettingsTab = 'platform' | 'members' | 'ai' | 'audit'
 
-const members = [
-  { id: 1, username: 'admin', displayName: '管理员', roles: ['admin'] },
-  { id: 2, username: 'liujie', displayName: '刘洁', roles: ['ops_lead', 'operator'] },
-  { id: 3, username: 'operator1', displayName: '运营小王', roles: ['operator'] },
-  { id: 4, username: 'boss1', displayName: '老板', roles: ['boss'] },
+const ALL_ROLES: { code: RoleCode; label: string }[] = [
+  { code: 'operator', label: '运营人员' },
+  { code: 'ops_lead', label: '运营主管' },
+  { code: 'boss', label: '老板' },
+  { code: 'admin', label: '管理员' },
 ]
 
 const auditLogs = [
@@ -19,6 +21,7 @@ const auditLogs = [
 
 export default function Settings() {
   const { hasRole } = useAuth()
+  const isAdmin = hasRole('admin')
   const [tab, setTab] = useState<SettingsTab>('platform')
   const [syncing, setSyncing] = useState(false)
   const [lastSync, setLastSync] = useState('2 分钟前')
@@ -28,6 +31,12 @@ export default function Settings() {
   const [aiModel, setAiModel] = useState('gpt-compatible')
   const [temperature, setTemperature] = useState('0.3')
   const [savedTip, setSavedTip] = useState('')
+  const [members, setMembers] = useState<MemberUser[]>([])
+  const [membersLoading, setMembersLoading] = useState(false)
+  const [membersError, setMembersError] = useState('')
+  const [editingUserId, setEditingUserId] = useState<number | null>(null)
+  const [draftRoles, setDraftRoles] = useState<RoleCode[]>([])
+  const [savingRoles, setSavingRoles] = useState(false)
 
   const tabs: { id: SettingsTab; label: string; adminOnly?: boolean }[] = [
     { id: 'platform', label: '平台连接', adminOnly: true },
@@ -36,7 +45,64 @@ export default function Settings() {
     { id: 'audit', label: '审计日志', adminOnly: true },
   ]
 
-  const visibleTabs = tabs.filter((item) => !item.adminOnly || hasRole('admin'))
+  const visibleTabs = tabs.filter((item) => !item.adminOnly || isAdmin)
+
+  useEffect(() => {
+    if (!isAdmin || tab !== 'members') return
+    let cancelled = false
+    async function loadMembers() {
+      setMembersLoading(true)
+      setMembersError('')
+      try {
+        const result = await fetchUsers({ page: 1, pageSize: 50 })
+        if (!cancelled) setMembers(result.list)
+      } catch (error) {
+        if (!cancelled) setMembersError(error instanceof Error ? error.message : '加载成员失败')
+      } finally {
+        if (!cancelled) setMembersLoading(false)
+      }
+    }
+    void loadMembers()
+    return () => {
+      cancelled = true
+    }
+  }, [isAdmin, tab])
+
+  const openRoleEditor = (member: MemberUser) => {
+    setEditingUserId(member.id)
+    setDraftRoles([...member.roleCodes])
+    setSavedTip('')
+  }
+
+  const toggleDraftRole = (code: RoleCode) => {
+    setDraftRoles((current) =>
+      current.includes(code) ? current.filter((item) => item !== code) : [...current, code],
+    )
+  }
+
+  const handleSaveRoles = async () => {
+    if (editingUserId == null) return
+    if (draftRoles.length === 0) {
+      setMembersError('至少保留一个角色')
+      return
+    }
+    setSavingRoles(true)
+    setMembersError('')
+    try {
+      const result = await updateUserRoles(editingUserId, draftRoles)
+      setMembers((current) =>
+        current.map((item) =>
+          item.id === result.userId ? { ...item, roleCodes: result.roleCodes } : item,
+        ),
+      )
+      setEditingUserId(null)
+      setSavedTip('角色已更新')
+    } catch (error) {
+      setMembersError(error instanceof Error ? error.message : '角色更新失败')
+    } finally {
+      setSavingRoles(false)
+    }
+  }
 
   const handleSync = () => {
     setSyncing(true)
@@ -75,13 +141,13 @@ export default function Settings() {
         </div>
       ) : null}
 
-      {!hasRole('admin') ? (
+      {!isAdmin ? (
         <div className="bg-white border border-[#e5e7eb] rounded-xl p-8 text-center text-[13px] text-[#6b7280]">
           系统设置中的平台连接、权限、AI 配置与审计日志仅管理员可操作。
         </div>
       ) : null}
 
-      {hasRole('admin') && tab === 'platform' ? (
+      {isAdmin && tab === 'platform' ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="lg:col-span-2 bg-white border border-[#e5e7eb] rounded-xl p-5 space-y-4">
             <div className="flex items-center justify-between">
@@ -159,39 +225,99 @@ export default function Settings() {
         </div>
       ) : null}
 
-      {hasRole('admin') && tab === 'members' ? (
-        <div className="bg-white border border-[#e5e7eb] rounded-xl overflow-hidden">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b border-[#e5e7eb] bg-[#fafafa]">
-                {['用户名', '显示名', '角色', '操作'].map((header) => (
-                  <th key={header} className="text-left text-[11px] font-semibold text-[#6b7280] px-4 py-3">{header}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {members.map((member) => (
-                <tr key={member.id} className="border-b border-[#f3f4f6]">
-                  <td className="px-4 py-3 text-[12px] font-mono text-[#374151]">{member.username}</td>
-                  <td className="px-4 py-3 text-[13px] text-[#0f1117]">{member.displayName}</td>
-                  <td className="px-4 py-3">
-                    <div className="flex gap-1 flex-wrap">
-                      {member.roles.map((role) => (
-                        <span key={role} className="text-[10px] bg-[#f4f5f7] text-[#374151] px-2 py-0.5 rounded">{role}</span>
-                      ))}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <button className="text-[11px] text-[#2563eb] hover:underline">分配角色</button>
-                  </td>
+      {isAdmin && tab === 'members' ? (
+        <div className="space-y-3">
+          {membersError ? (
+            <div className="text-[12px] text-[#dc2626] bg-[#fff1f2] border border-[#fecdd3] rounded-lg px-3 py-2">
+              {membersError}
+            </div>
+          ) : null}
+          <div className="bg-white border border-[#e5e7eb] rounded-xl overflow-hidden">
+            <table className="w-full">
+              <thead>
+                <tr className="border-b border-[#e5e7eb] bg-[#fafafa]">
+                  {['用户名', '显示名', '角色', '操作'].map((header) => (
+                    <th key={header} className="text-left text-[11px] font-semibold text-[#6b7280] px-4 py-3">{header}</th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {membersLoading ? (
+                  <tr>
+                    <td colSpan={4} className="px-4 py-6 text-[12px] text-[#6b7280] text-center">加载成员中...</td>
+                  </tr>
+                ) : null}
+                {!membersLoading && members.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-4 py-6 text-[12px] text-[#6b7280] text-center">暂无成员</td>
+                  </tr>
+                ) : null}
+                {members.map((member) => (
+                  <tr key={member.id} className="border-b border-[#f3f4f6] align-top">
+                    <td className="px-4 py-3 text-[12px] font-mono text-[#374151]">{member.username}</td>
+                    <td className="px-4 py-3 text-[13px] text-[#0f1117]">{member.displayName}</td>
+                    <td className="px-4 py-3">
+                      {editingUserId === member.id ? (
+                        <div className="flex flex-wrap gap-2">
+                          {ALL_ROLES.map((role) => (
+                            <label key={role.code} className="inline-flex items-center gap-1 text-[11px] text-[#374151]">
+                              <input
+                                type="checkbox"
+                                checked={draftRoles.includes(role.code)}
+                                onChange={() => toggleDraftRole(role.code)}
+                              />
+                              {role.label}
+                              <span className="text-[#9ca3af]">({role.code})</span>
+                            </label>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="flex gap-1 flex-wrap">
+                          {member.roleCodes.map((role) => (
+                            <span key={role} className="text-[10px] bg-[#f4f5f7] text-[#374151] px-2 py-0.5 rounded">{role}</span>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      {editingUserId === member.id ? (
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={savingRoles}
+                            onClick={() => void handleSaveRoles()}
+                            className="text-[11px] text-[#2563eb] hover:underline disabled:opacity-50"
+                          >
+                            {savingRoles ? '保存中...' : '保存'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingRoles}
+                            onClick={() => setEditingUserId(null)}
+                            className="text-[11px] text-[#6b7280] hover:underline"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openRoleEditor(member)}
+                          className="text-[11px] text-[#2563eb] hover:underline"
+                        >
+                          分配角色
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       ) : null}
 
-      {hasRole('admin') && tab === 'ai' ? (
+      {isAdmin && tab === 'ai' ? (
         <div className="bg-white border border-[#e5e7eb] rounded-xl p-5 max-w-xl space-y-4">
           <h2 className="text-[14px] font-semibold text-[#0f1117]">AI 配置（P1）</h2>
           <div>
@@ -223,7 +349,7 @@ export default function Settings() {
         </div>
       ) : null}
 
-      {hasRole('admin') && tab === 'audit' ? (
+      {isAdmin && tab === 'audit' ? (
         <div className="bg-white border border-[#e5e7eb] rounded-xl overflow-hidden">
           <table className="w-full">
             <thead>
