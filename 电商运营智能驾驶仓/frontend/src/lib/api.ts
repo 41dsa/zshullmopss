@@ -1,0 +1,105 @@
+import type { ApiEnvelope, AuthUser } from '@/types'
+
+const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:3000'
+const USE_MOCK = (import.meta.env.VITE_USE_MOCK ?? 'true') !== 'false'
+
+const TOKEN_KEY = 'cockpit_access_token'
+const USER_KEY = 'cockpit_user'
+
+export function getStoredToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY)
+}
+
+export function getStoredUser(): AuthUser | null {
+  const raw = localStorage.getItem(USER_KEY)
+  if (!raw) return null
+  try {
+    return JSON.parse(raw) as AuthUser
+  } catch {
+    return null
+  }
+}
+
+export function persistSession(token: string, user: AuthUser): void {
+  localStorage.setItem(TOKEN_KEY, token)
+  localStorage.setItem(USER_KEY, JSON.stringify(user))
+}
+
+export function clearSession(): void {
+  localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem(USER_KEY)
+}
+
+const MOCK_USERS: Record<string, { password: string; user: AuthUser }> = {
+  admin: {
+    password: 'Passw0rd!',
+    user: { id: 1, username: 'admin', displayName: '管理员', roleCodes: ['admin'] },
+  },
+  liujie: {
+    password: 'Passw0rd!',
+    user: { id: 2, username: 'liujie', displayName: '刘洁', roleCodes: ['ops_lead', 'operator'] },
+  },
+  operator1: {
+    password: 'Passw0rd!',
+    user: { id: 3, username: 'operator1', displayName: '运营小王', roleCodes: ['operator'] },
+  },
+  boss1: {
+    password: 'Passw0rd!',
+    user: { id: 4, username: 'boss1', displayName: '老板', roleCodes: ['boss'] },
+  },
+}
+
+export async function loginRequest(username: string, password: string): Promise<{ accessToken: string; user: AuthUser }> {
+  if (USE_MOCK) {
+    await delay(400)
+    const account = MOCK_USERS[username]
+    if (!account || account.password !== password) {
+      throw new Error('用户名或密码错误')
+    }
+    return { accessToken: `mock-token-${username}`, user: account.user }
+  }
+
+  const response = await request<{ accessToken: string; expiresIn: number; user: AuthUser }>('/api/v1/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+    auth: false,
+  })
+  return { accessToken: response.accessToken, user: response.user }
+}
+
+export async function fetchMe(): Promise<AuthUser> {
+  if (USE_MOCK) {
+    const user = getStoredUser()
+    if (!user) throw new Error('未登录')
+    return user
+  }
+  return request<AuthUser>('/api/v1/auth/me')
+}
+
+async function request<T>(path: string, options: RequestInit & { auth?: boolean } = {}): Promise<T> {
+  const headers = new Headers(options.headers || {})
+  headers.set('Content-Type', 'application/json')
+  if (options.auth !== false) {
+    const token = getStoredToken()
+    if (token) headers.set('Authorization', `Bearer ${token}`)
+  }
+
+  const response = await fetch(`${API_BASE}${path}`, { ...options, headers })
+  if (response.status === 401) {
+    clearSession()
+    window.location.href = '/login'
+    throw new Error('登录已过期')
+  }
+
+  const envelope = (await response.json()) as ApiEnvelope<T>
+  if (envelope.code !== 0) {
+    throw new Error(envelope.message || '请求失败')
+  }
+  return envelope.data
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+export { USE_MOCK }

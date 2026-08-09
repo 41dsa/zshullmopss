@@ -1,0 +1,10 @@
+{
+  "description": "面向电商运营团队的智能驾驶舱，提供经营洞察、运营建议与任务闭环工具，助力提升店铺运营效率。",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
