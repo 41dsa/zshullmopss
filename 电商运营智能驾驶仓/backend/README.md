@@ -68,6 +68,20 @@ curl -s -X PUT http://localhost:3000/api/v1/users/3/roles \
   -d '{"roleCodes":["operator"]}'
 ```
 
+### 平台连接
+
+```bash
+# 查询（admin；不含明文凭证）
+curl -s http://localhost:3000/api/v1/platform/connection \
+  -H "Authorization: Bearer TOKEN"
+
+# 保存/更新（凭证服务端加密）
+curl -s -X PUT http://localhost:3000/api/v1/platform/connection \
+  -H "Authorization: Bearer TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"platformCode":"douyin","storeName":"旗舰店","authCredential":"...","syncEnabled":true}'
+```
+
 ## 生产注意
 
 - `TypeORM synchronize=false`，迁移/建表走 `database/schema.sql`

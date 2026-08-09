@@ -136,6 +136,62 @@ export async function updateUserRoles(
   })
 }
 
+export interface PlatformConnectionView {
+  id: number
+  platformCode: string
+  storeName: string | null
+  connectionStatus: string
+  syncEnabled: boolean
+  lastSyncAt: string | null
+  lastSyncStatus: string | null
+  lastErrorMessage: string | null
+  hasCredential: boolean
+}
+
+export async function fetchPlatformConnection(): Promise<PlatformConnectionView | null> {
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      id: 1,
+      platformCode: 'douyin',
+      storeName: '驾驶舱官方旗舰店',
+      connectionStatus: 'connected',
+      syncEnabled: true,
+      lastSyncAt: new Date().toISOString(),
+      lastSyncStatus: 'success',
+      lastErrorMessage: null,
+      hasCredential: true,
+    }
+  }
+  return request<PlatformConnectionView | null>('/api/v1/platform/connection')
+}
+
+export async function savePlatformConnection(body: {
+  platformCode: string
+  storeName?: string
+  authCredential: string
+  syncEnabled: boolean
+}): Promise<PlatformConnectionView> {
+  if (USE_MOCK) {
+    await delay(300)
+    return {
+      id: 1,
+      platformCode: body.platformCode,
+      storeName: body.storeName ?? null,
+      connectionStatus: 'connected',
+      syncEnabled: body.syncEnabled,
+      lastSyncAt: null,
+      lastSyncStatus: null,
+      lastErrorMessage: null,
+      hasCredential: true,
+    }
+  }
+  return request<PlatformConnectionView>('/api/v1/platform/connection', {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  })
+}
+
 async function request<T>(path: string, options: RequestInit & { auth?: boolean } = {}): Promise<T> {
   const headers = new Headers(options.headers || {})
   headers.set('Content-Type', 'application/json')

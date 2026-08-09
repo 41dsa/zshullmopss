@@ -1,7 +1,21 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '@/auth/AuthContext'
-import { fetchUsers, updateUserRoles, type MemberUser } from '@/lib/api'
+import {
+  fetchPlatformConnection,
+  fetchUsers,
+  savePlatformConnection,
+  updateUserRoles,
+  type MemberUser,
+  type PlatformConnectionView,
+} from '@/lib/api'
 import type { RoleCode } from '@/types'
+
+function formatSyncTime(iso: string | null): string {
+  if (!iso) return '尚未同步'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return date.toLocaleString('zh-CN', { hour12: false })
+}
 
 type SettingsTab = 'platform' | 'members' | 'ai' | 'audit'
 
@@ -23,11 +37,14 @@ export default function Settings() {
   const { hasRole } = useAuth()
   const isAdmin = hasRole('admin')
   const [tab, setTab] = useState<SettingsTab>('platform')
-  const [syncing, setSyncing] = useState(false)
-  const [lastSync, setLastSync] = useState('2 分钟前')
-  const [connectionStatus, setConnectionStatus] = useState<'connected' | 'disconnected'>('connected')
   const [platformCode, setPlatformCode] = useState('douyin')
+  const [storeName, setStoreName] = useState('驾驶舱官方旗舰店')
   const [credential, setCredential] = useState('')
+  const [syncEnabled, setSyncEnabled] = useState(true)
+  const [connection, setConnection] = useState<PlatformConnectionView | null>(null)
+  const [platformLoading, setPlatformLoading] = useState(false)
+  const [platformError, setPlatformError] = useState('')
+  const [savingConnection, setSavingConnection] = useState(false)
   const [aiModel, setAiModel] = useState('gpt-compatible')
   const [temperature, setTemperature] = useState('0.3')
   const [savedTip, setSavedTip] = useState('')
@@ -37,6 +54,8 @@ export default function Settings() {
   const [editingUserId, setEditingUserId] = useState<number | null>(null)
   const [draftRoles, setDraftRoles] = useState<RoleCode[]>([])
   const [savingRoles, setSavingRoles] = useState(false)
+
+  const connectionStatus = connection?.connectionStatus === 'connected' ? 'connected' : 'disconnected'
 
   const tabs: { id: SettingsTab; label: string; adminOnly?: boolean }[] = [
     { id: 'platform', label: '平台连接', adminOnly: true },
@@ -63,6 +82,33 @@ export default function Settings() {
       }
     }
     void loadMembers()
+    return () => {
+      cancelled = true
+    }
+  }, [isAdmin, tab])
+
+  useEffect(() => {
+    if (!isAdmin || tab !== 'platform') return
+    let cancelled = false
+    async function loadConnection() {
+      setPlatformLoading(true)
+      setPlatformError('')
+      try {
+        const result = await fetchPlatformConnection()
+        if (cancelled) return
+        setConnection(result)
+        if (result) {
+          setPlatformCode(result.platformCode)
+          setStoreName(result.storeName || '')
+          setSyncEnabled(result.syncEnabled)
+        }
+      } catch (error) {
+        if (!cancelled) setPlatformError(error instanceof Error ? error.message : '加载平台连接失败')
+      } finally {
+        if (!cancelled) setPlatformLoading(false)
+      }
+    }
+    void loadConnection()
     return () => {
       cancelled = true
     }
@@ -104,19 +150,29 @@ export default function Settings() {
     }
   }
 
-  const handleSync = () => {
-    setSyncing(true)
-    setTimeout(() => {
-      setSyncing(false)
-      setLastSync('刚刚')
-      setConnectionStatus('connected')
-      setSavedTip('同步任务已完成（MVP 模拟数据）')
-    }, 1200)
-  }
-
-  const handleSaveConnection = () => {
-    setConnectionStatus('connected')
-    setSavedTip('平台连接已保存（凭证已加密存储示意）')
+  const handleSaveConnection = async () => {
+    if (!credential.trim()) {
+      setPlatformError('请填写授权凭证（不会在接口回传明文）')
+      return
+    }
+    setSavingConnection(true)
+    setPlatformError('')
+    setSavedTip('')
+    try {
+      const saved = await savePlatformConnection({
+        platformCode,
+        storeName: storeName.trim() || undefined,
+        authCredential: credential.trim(),
+        syncEnabled,
+      })
+      setConnection(saved)
+      setCredential('')
+      setSavedTip('平台连接已保存，凭证已加密存储')
+    } catch (error) {
+      setPlatformError(error instanceof Error ? error.message : '保存失败')
+    } finally {
+      setSavingConnection(false)
+    }
   }
 
   return (
@@ -148,80 +204,118 @@ export default function Settings() {
       ) : null}
 
       {isAdmin && tab === 'platform' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="lg:col-span-2 bg-white border border-[#e5e7eb] rounded-xl p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-[14px] font-semibold text-[#0f1117]">平台连接（MVP 单平台）</h2>
-                <p className="text-[11px] text-[#9ca3af] mt-0.5">授权凭证加密存储；同步写入数据中心</p>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className={`w-1.5 h-1.5 rounded-full ${connectionStatus === 'connected' ? 'bg-[#22c55e]' : 'bg-[#dc2626]'}`} />
-                <span className={`text-[11px] font-medium ${connectionStatus === 'connected' ? 'text-[#16a34a]' : 'text-[#dc2626]'}`}>
-                  {connectionStatus === 'connected' ? '已连接' : '未连接'}
-                </span>
-              </div>
+        <div className="space-y-3">
+          {platformError ? (
+            <div className="text-[12px] text-[#dc2626] bg-[#fff1f2] border border-[#fecdd3] rounded-lg px-3 py-2">
+              {platformError}
             </div>
+          ) : null}
+          {platformLoading ? (
+            <div className="bg-white border border-[#e5e7eb] rounded-xl p-6 text-[12px] text-[#6b7280]">
+              加载平台连接...
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div className="lg:col-span-2 bg-white border border-[#e5e7eb] rounded-xl p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-[14px] font-semibold text-[#0f1117]">平台连接（MVP 单平台）</h2>
+                    <p className="text-[11px] text-[#9ca3af] mt-0.5">
+                      授权凭证加密存储；GET 不回传明文
+                      {connection?.hasCredential ? '（已保存凭证）' : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className={`w-1.5 h-1.5 rounded-full ${connectionStatus === 'connected' ? 'bg-[#22c55e]' : 'bg-[#dc2626]'}`} />
+                    <span className={`text-[11px] font-medium ${connectionStatus === 'connected' ? 'text-[#16a34a]' : 'text-[#dc2626]'}`}>
+                      {connectionStatus === 'connected' ? '已连接' : '未连接'}
+                    </span>
+                  </div>
+                </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">平台</label>
-                <select
-                  value={platformCode}
-                  onChange={(event) => setPlatformCode(event.target.value)}
-                  className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
-                >
-                  <option value="douyin">抖音</option>
-                  <option value="pinduoduo">拼多多</option>
-                  <option value="xiaohongshu">小红书</option>
-                </select>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">平台</label>
+                    <select
+                      value={platformCode}
+                      onChange={(event) => setPlatformCode(event.target.value)}
+                      className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                    >
+                      <option value="douyin">抖音</option>
+                      <option value="pinduoduo">拼多多</option>
+                      <option value="xiaohongshu">小红书</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">店铺名称</label>
+                    <input
+                      value={storeName}
+                      onChange={(event) => setStoreName(event.target.value)}
+                      className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">授权凭证</label>
+                  <textarea
+                    value={credential}
+                    onChange={(event) => setCredential(event.target.value)}
+                    rows={3}
+                    placeholder="粘贴 Access Token / App Secret（保存后加密入库，接口不回传明文）"
+                    className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md resize-none"
+                  />
+                </div>
+
+                <label className="inline-flex items-center gap-2 text-[12px] text-[#374151]">
+                  <input
+                    type="checkbox"
+                    checked={syncEnabled}
+                    onChange={(event) => setSyncEnabled(event.target.checked)}
+                  />
+                  启用同步
+                </label>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveConnection()}
+                    disabled={savingConnection}
+                    className="px-4 py-2 text-[12px] font-semibold bg-[#2563eb] text-white rounded-lg hover:bg-[#1d4ed8] disabled:opacity-50"
+                  >
+                    {savingConnection ? '保存中...' : '保存连接'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled
+                    title="将在「数据同步任务」中实现"
+                    className="px-4 py-2 text-[12px] font-semibold border border-[#e5e7eb] rounded-lg opacity-50 cursor-not-allowed"
+                  >
+                    触发同步
+                  </button>
+                </div>
               </div>
-              <div>
-                <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">店铺名称</label>
-                <input
-                  defaultValue="驾驶舱官方旗舰店"
-                  className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
-                />
+
+              <div className="bg-white border border-[#e5e7eb] rounded-xl p-5 space-y-3">
+                <h3 className="text-[13px] font-semibold text-[#0f1117]">连接与同步状态</h3>
+                <div className="text-[12px] text-[#374151] flex justify-between">
+                  <span>最近同步</span>
+                  <span className="font-mono">{formatSyncTime(connection?.lastSyncAt ?? null)}</span>
+                </div>
+                <div className="text-[12px] text-[#374151] flex justify-between">
+                  <span>同步结果</span>
+                  <span>{connection?.lastSyncStatus || '—'}</span>
+                </div>
+                <div className="text-[12px] text-[#374151] flex justify-between">
+                  <span>同步开关</span>
+                  <span>{connection?.syncEnabled ? '开启' : '关闭'}</span>
+                </div>
+                <div className="text-[11px] text-[#9ca3af] pt-2 border-t border-[#f3f4f6]">
+                  凭证仅服务端加密存储；无平台写操作。触发同步见下一项任务。
+                </div>
               </div>
             </div>
-
-            <div>
-              <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">授权凭证</label>
-              <textarea
-                value={credential}
-                onChange={(event) => setCredential(event.target.value)}
-                rows={3}
-                placeholder="粘贴 Access Token / App Secret（前端仅示意，不会明文落日志）"
-                className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md resize-none"
-              />
-            </div>
-
-            <div className="flex gap-2">
-              <button
-                onClick={handleSaveConnection}
-                className="px-4 py-2 text-[12px] font-semibold bg-[#2563eb] text-white rounded-lg hover:bg-[#1d4ed8]"
-              >
-                保存连接
-              </button>
-              <button
-                onClick={handleSync}
-                disabled={syncing}
-                className="px-4 py-2 text-[12px] font-semibold border border-[#e5e7eb] rounded-lg hover:bg-[#f8f9fa] disabled:opacity-50"
-              >
-                {syncing ? '同步中...' : '触发同步'}
-              </button>
-            </div>
-          </div>
-
-          <div className="bg-white border border-[#e5e7eb] rounded-xl p-5 space-y-3">
-            <h3 className="text-[13px] font-semibold text-[#0f1117]">同步状态</h3>
-            <div className="text-[12px] text-[#374151] flex justify-between"><span>最近同步</span><span className="font-mono">{lastSync}</span></div>
-            <div className="text-[12px] text-[#374151] flex justify-between"><span>状态</span><span className="text-[#16a34a]">success</span></div>
-            <div className="text-[12px] text-[#374151] flex justify-between"><span>写入范围</span><span>销售/订单/流量/商品</span></div>
-            <div className="text-[11px] text-[#9ca3af] pt-2 border-t border-[#f3f4f6]">
-              MVP 可使用模拟经营数据联调，无平台写操作。
-            </div>
-          </div>
+          )}
         </div>
       ) : null}
 
