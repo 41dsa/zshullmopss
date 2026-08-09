@@ -1,0 +1,55 @@
+from fastapi import Depends, FastAPI
+from pydantic import BaseModel, Field
+
+from app.config import get_settings
+from app.llm.client import LlmClient
+from app.orchestrator import Orchestrator
+from app.security import require_internal_token
+from app.tools.registry import list_allowed_tools
+
+app = FastAPI(
+    title="Ecommerce Ops Cockpit Agent Worker",
+    version="1.0.0",
+    description="Internal AI orchestration worker (no platform write tools in MVP)",
+)
+
+
+class ScaffoldRequest(BaseModel):
+    scene_code: str = Field(default="free_text", alias="sceneCode")
+    payload: dict = Field(default_factory=dict)
+
+    model_config = {"populate_by_name": True}
+
+
+def get_orchestrator() -> Orchestrator:
+    return Orchestrator(LlmClient(get_settings()))
+
+
+@app.get("/health")
+async def health() -> dict:
+    settings = get_settings()
+    return {
+        "status": "ok",
+        "llmMode": settings.llm_mode,
+        "service": "agent-worker",
+    }
+
+
+@app.get("/v1/tools", dependencies=[Depends(require_internal_token)])
+async def tools() -> dict:
+    return {"tools": list_allowed_tools()}
+
+
+@app.post("/v1/diagnose", dependencies=[Depends(require_internal_token)])
+async def diagnose(body: ScaffoldRequest, orchestrator: Orchestrator = Depends(get_orchestrator)) -> dict:
+    return await orchestrator.run_scaffold("diagnose", body.payload)
+
+
+@app.post("/v1/assistant", dependencies=[Depends(require_internal_token)])
+async def assistant(body: ScaffoldRequest, orchestrator: Orchestrator = Depends(get_orchestrator)) -> dict:
+    return await orchestrator.run_scaffold(body.scene_code, body.payload)
+
+
+@app.post("/v1/content", dependencies=[Depends(require_internal_token)])
+async def content(body: ScaffoldRequest, orchestrator: Orchestrator = Depends(get_orchestrator)) -> dict:
+    return await orchestrator.run_scaffold("content", body.payload)

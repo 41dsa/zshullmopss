@@ -6,7 +6,7 @@
 | 功能 | Agent-Worker脚手架 |
 | 优先级 | P0 |
 | 建议周次 | W0 |
-| 状态 | 未开始 |
+| 状态 | Done |
 | 对齐 | 概要设计 AI Worker；README agent-worker |
 
 ---
@@ -68,5 +68,7 @@
 
 ## 7. 完成记录
 
-- Done：
+- Done：2026-08-10 验收通过
 - 摘要：
+  - 已搭建 `agent-worker/` FastAPI：`/health`、内部鉴权、`/v1/diagnose|assistant|content|tools`、Orchestrator/LLM(mock)/Tool 白名单骨架；Nest 侧 `AgentWorkerClient` 已接入。
+  - 验收：`curl /health`；无 Token 调 `/v1/assistant` 应 401；带 `x-internal-token` 应 200；Tool 目录无平台写操作。

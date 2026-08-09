@@ -13,6 +13,7 @@ import { TaskModule } from './task/task.module';
 import { SettingsModule } from './settings/settings.module';
 import { HealthModule } from './health/health.module';
 import { RedisModule } from './redis/redis.module';
+import { AgentWorkerModule } from './common/agent/agent-worker.module';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { RedisModule } from './redis/redis.module';
       }),
     }),
     RedisModule,
+    AgentWorkerModule,
     HealthModule,
     AuthModule,
     UsersModule,
