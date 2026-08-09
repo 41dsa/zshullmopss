@@ -1,6 +1,7 @@
 import type { ApiEnvelope, AuthUser } from '@/types'
 
-const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:3000'
+// 开发默认走同源（Vite proxy → Nest）；生产通过 VITE_API_BASE 指向网关
+const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '')
 const USE_MOCK = (import.meta.env.VITE_USE_MOCK ?? 'true') !== 'false'
 
 const TOKEN_KEY = 'cockpit_access_token'

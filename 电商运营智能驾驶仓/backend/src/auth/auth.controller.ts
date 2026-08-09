@@ -1,12 +1,28 @@
-import { Controller, Get } from '@nestjs/common';
+import { Body, Controller, Get, Post } from '@nestjs/common';
+import { CurrentUser } from '../common/auth/current-user.decorator';
 import { Public } from '../common/auth/public.decorator';
+import { AuthService } from './auth.service';
+import { LoginDto } from './dto/login.dto';
+import { RequestUser } from './jwt.strategy';
 
-/** Auth 模块占位控制器；业务接口在后续功能任务中实现 */
 @Controller('auth')
 export class AuthController {
+  constructor(private readonly authService: AuthService) {}
+
   @Public()
   @Get('_meta')
   meta() {
-    return { module: 'auth', status: 'scaffold' };
+    return { module: 'auth', status: 'ready' };
+  }
+
+  @Public()
+  @Post('login')
+  login(@Body() body: LoginDto) {
+    return this.authService.login(body.username.trim(), body.password);
+  }
+
+  @Get('me')
+  me(@CurrentUser() user: RequestUser) {
+    return this.authService.me(user.id);
   }
 }

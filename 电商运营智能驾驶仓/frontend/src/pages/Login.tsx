@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/auth/AuthContext'
+import { USE_MOCK } from '@/lib/api'
 
 const DEMO_ACCOUNTS = [
   { username: 'admin', role: '管理员' },
@@ -47,7 +48,9 @@ export default function Login() {
           </div>
           <div>
             <h1 className="text-[18px] font-bold text-[#0f1117]">电商运营智能驾驶舱</h1>
-            <p className="text-[12px] text-[#6b7280]">登录后进入运营工作台</p>
+            <p className="text-[12px] text-[#6b7280]">
+              登录后进入运营工作台{USE_MOCK ? '（Mock）' : ''}
+            </p>
           </div>
         </div>
 

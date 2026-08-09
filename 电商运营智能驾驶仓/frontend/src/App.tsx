@@ -13,7 +13,14 @@ import Settings from '@/pages/Settings'
 import type { RoleCode } from '@/types'
 
 function ProtectedRoute({ children, roles }: { children: ReactNode; roles?: RoleCode[] }) {
-  const { isAuthenticated, hasRole } = useAuth()
+  const { isAuthenticated, hasRole, bootstrapping } = useAuth()
+  if (bootstrapping) {
+    return (
+      <div className="min-h-screen flex items-center justify-center text-[13px] text-[#6b7280]">
+        正在校验登录状态...
+      </div>
+    )
+  }
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />
   }

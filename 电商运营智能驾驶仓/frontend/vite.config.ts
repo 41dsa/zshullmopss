@@ -16,5 +16,12 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 5173,
+    // 同源代理后端，避免浏览器对跨域 http://localhost:3000 报「请求不安全」
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:3000',
+        changeOrigin: true,
+      },
+    },
   },
 })

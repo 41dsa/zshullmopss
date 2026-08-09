@@ -39,6 +39,21 @@ npm run start:dev
 
 健康检查：`GET /api/v1/health`
 
+### 登录鉴权
+
+```bash
+# 登录
+curl -s -X POST http://localhost:3000/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"Passw0rd!"}'
+
+# 当前用户（替换 TOKEN）
+curl -s http://localhost:3000/api/v1/auth/me \
+  -H "Authorization: Bearer TOKEN"
+```
+
+演示账号见仓库根 README（密码均为 `Passw0rd!`）。
+
 ## 生产注意
 
 - `TypeORM synchronize=false`，迁移/建表走 `database/schema.sql`

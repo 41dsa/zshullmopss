@@ -3,7 +3,7 @@ import { Reflector } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
 import { IS_PUBLIC_KEY } from './public.decorator';
 
-/** JWT 守卫占位：业务登录实现后由 AuthModule 注册 JwtStrategy */
+/** 全局 JWT 守卫；@Public() 路由跳过 */
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
   constructor(private readonly reflector: Reflector) {
