@@ -59,6 +59,14 @@ export interface AdWritePolicy {
   envKillSwitch: boolean;
 }
 
+export type AutoExecMode = 'suggest_only' | 'semi' | 'auto';
+
+export interface AutoExecPolicy {
+  mode: AutoExecMode;
+  allowActions: string[];
+  allowConnectionIds: string[] | '*';
+}
+
 export interface AuditLogSubjectRefs {
   taskTitle: string | null;
   contentPreview: string | null;
@@ -222,6 +230,35 @@ export class SettingsService {
     };
   }
 
+  /** Phase 3B：自动执行策略（默认仅建议） */
+  async getAutoExecPolicy(): Promise<AutoExecPolicy> {
+    await this.ensureDefaults();
+    const map = await this.loadPlainMap();
+    const modeRaw = (map.get('auto_exec.mode') || 'suggest_only').trim().toLowerCase();
+    const actionsRaw = (map.get('auto_exec.allow_actions') || 'product_title').trim();
+    const connectionsRaw = (map.get('auto_exec.allow_connection_ids') || '*').trim();
+
+    const mode: AutoExecMode =
+      modeRaw === 'semi' || modeRaw === 'auto' || modeRaw === 'suggest_only'
+        ? modeRaw
+        : 'suggest_only';
+
+    const allowActions = actionsRaw
+      .split(',')
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean);
+
+    let allowConnectionIds: string[] | '*' = '*';
+    if (connectionsRaw && connectionsRaw !== '*') {
+      allowConnectionIds = connectionsRaw
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+    }
+
+    return { mode, allowActions, allowConnectionIds };
+  }
+
   async upsertAiConfig(
     dto: UpsertAiConfigDto,
     actorUserId: number,
@@ -260,6 +297,13 @@ export class SettingsService {
       changedKeys.push(key);
     }
 
+    const syncedKeys = await this.syncWriteAllowlistsForAutoExec(
+      byKey,
+      actorUserId,
+      now,
+    );
+    changedKeys.push(...syncedKeys);
+
     await this.auditLogRepository.save(
       this.auditLogRepository.create({
         userId: String(actorUserId),
@@ -274,6 +318,91 @@ export class SettingsService {
     );
 
     return { success: true };
+  }
+
+  /**
+   * 闭环允许的动作依赖底层 Mock 写白名单：保存 auto_exec 时自动补齐，
+   * 避免仅配置 product_title 却漏掉 platform_write title。
+   */
+  private async syncWriteAllowlistsForAutoExec(
+    byKey: Map<string, AiConfig>,
+    actorUserId: number,
+    now: Date,
+  ): Promise<string[]> {
+    const autoRaw = (byKey.get('auto_exec.allow_actions')?.configValue || '').trim();
+    if (!autoRaw) return [];
+
+    const autoActions = new Set(
+      autoRaw
+        .split(',')
+        .map((item) => item.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    const changed: string[] = [];
+
+    if (autoActions.has('product_title') || autoActions.has('product_price')) {
+      const platformKey = 'platform_write.allow_actions';
+      const current = (byKey.get(platformKey)?.configValue || 'title')
+        .split(',')
+        .map((item) => item.trim().toLowerCase())
+        .filter(Boolean);
+      const next = new Set(current);
+      if (autoActions.has('product_title')) next.add('title');
+      if (autoActions.has('product_price')) next.add('price');
+      const nextValue = [...next].join(',');
+      if (nextValue !== current.join(',')) {
+        await this.persistConfigValue(byKey, platformKey, nextValue, actorUserId, now);
+        changed.push(platformKey);
+      }
+    }
+
+    if (autoActions.has('ad_create_plan')) {
+      const adKey = 'ad_write.allow_actions';
+      const current = (
+        byKey.get(adKey)?.configValue || 'create_plan,adjust_budget'
+      )
+        .split(',')
+        .map((item) => item.trim().toLowerCase())
+        .filter(Boolean);
+      const next = new Set(current);
+      next.add('create_plan');
+      const nextValue = [...next].join(',');
+      if (nextValue !== current.join(',')) {
+        await this.persistConfigValue(byKey, adKey, nextValue, actorUserId, now);
+        changed.push(adKey);
+      }
+    }
+
+    return changed;
+  }
+
+  private async persistConfigValue(
+    byKey: Map<string, AiConfig>,
+    key: string,
+    nextValue: string,
+    actorUserId: number,
+    now: Date,
+  ): Promise<void> {
+    const def = AI_CONFIG_DEFS.find((entry) => entry.key === key)!;
+    const row = byKey.get(key);
+    if (row) {
+      row.configValue = nextValue;
+      row.description = def.description;
+      row.updatedBy = String(actorUserId);
+      row.updatedAt = now;
+      await this.aiConfigRepository.save(row);
+      return;
+    }
+    const created = await this.aiConfigRepository.save(
+      this.aiConfigRepository.create({
+        configKey: key,
+        configValue: nextValue,
+        description: def.description,
+        updatedBy: String(actorUserId),
+        updatedAt: now,
+      }),
+    );
+    byKey.set(key, created);
   }
 
   async listAuditLogs(
@@ -534,6 +663,16 @@ export class SettingsService {
       return trimmed === '1' || trimmed.toLowerCase() === 'true' ? '1' : '0';
     }
 
+    if (key === 'auto_exec.mode') {
+      const mode = trimmed.toLowerCase();
+      if (mode !== 'suggest_only' && mode !== 'semi' && mode !== 'auto') {
+        throw new BadRequestException(
+          'auto_exec.mode 须为 suggest_only | semi | auto',
+        );
+      }
+      return mode;
+    }
+
     if (key === 'platform_write.allow_actions') {
       const allowed = new Set(['title', 'main_image', 'detail', 'price']);
       const parts = trimmed
@@ -568,6 +707,23 @@ export class SettingsService {
       return [...new Set(parts)].join(',');
     }
 
+    if (key === 'auto_exec.allow_actions') {
+      const allowed = new Set(['product_title', 'product_price', 'ad_create_plan']);
+      const parts = trimmed
+        .split(',')
+        .map((item) => item.trim().toLowerCase())
+        .filter(Boolean);
+      if (parts.length === 0) {
+        throw new BadRequestException('auto_exec.allow_actions 至少一项');
+      }
+      for (const part of parts) {
+        if (!allowed.has(part)) {
+          throw new BadRequestException(`不支持的自动执行动作: ${part}`);
+        }
+      }
+      return [...new Set(parts)].join(',');
+    }
+
     if (
       key === 'platform_write.price_floor_cent' ||
       key === 'platform_write.price_ceiling_cent' ||
@@ -591,7 +747,8 @@ export class SettingsService {
 
     if (
       key === 'platform_write.allow_connection_ids' ||
-      key === 'ad_write.allow_connection_ids'
+      key === 'ad_write.allow_connection_ids' ||
+      key === 'auto_exec.allow_connection_ids'
     ) {
       if (!trimmed || trimmed === '*') return '*';
       const parts = trimmed.split(',').map((item) => item.trim()).filter(Boolean);

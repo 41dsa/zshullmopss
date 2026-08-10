@@ -31,6 +31,59 @@ function formatSyncTime(iso: string | null): string {
   return date.toLocaleString('zh-CN', { hour12: false })
 }
 
+const AUTO_EXEC_ALLOW_ACTION_PRESETS = [
+  'product_title',
+  'product_price',
+  'ad_create_plan',
+  'product_title,product_price',
+  'product_title,ad_create_plan',
+  'product_price,ad_create_plan',
+  'product_title,product_price,ad_create_plan',
+] as const
+
+const PLATFORM_WRITE_ALLOW_ACTION_PRESETS = [
+  'title',
+  'price',
+  'title,price',
+  'title,main_image,detail',
+  'title,main_image,detail,price',
+] as const
+
+/** 将已保存白名单归一到下拉预设值，避免 select 无匹配项 */
+function normalizeAutoExecAllowActions(raw: string): string {
+  const normalized = [
+    ...new Set(
+      raw
+        .split(',')
+        .map((item) => item.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ].sort()
+  const joined = normalized.join(',')
+  const matched = AUTO_EXEC_ALLOW_ACTION_PRESETS.find((preset) => {
+    const presetParts = preset.split(',').sort().join(',')
+    return presetParts === joined
+  })
+  return matched ?? (joined || 'product_title')
+}
+
+function normalizePlatformWriteAllowActions(raw: string): string {
+  const normalized = [
+    ...new Set(
+      raw
+        .split(',')
+        .map((item) => item.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ].sort()
+  const joined = normalized.join(',')
+  const matched = PLATFORM_WRITE_ALLOW_ACTION_PRESETS.find((preset) => {
+    const presetParts = preset.split(',').sort().join(',')
+    return presetParts === joined
+  })
+  return matched ?? (joined || 'title')
+}
+
 function syncJobStatusLabel(status: string): string {
   const map: Record<string, string> = {
     pending: '排队中',
@@ -113,6 +166,9 @@ export default function Settings() {
   const [adWriteAllowConnectionIds, setAdWriteAllowConnectionIds] = useState('*')
   const [adWriteMaxDailyBudgetCent, setAdWriteMaxDailyBudgetCent] = useState('500000')
   const [adWriteMinTargetRoas, setAdWriteMinTargetRoas] = useState('2')
+  const [autoExecMode, setAutoExecMode] = useState('suggest_only')
+  const [autoExecAllowActions, setAutoExecAllowActions] = useState('product_title')
+  const [autoExecAllowConnectionIds, setAutoExecAllowConnectionIds] = useState('*')
   const [aiLoading, setAiLoading] = useState(false)
   const [aiError, setAiError] = useState('')
   const [savingAi, setSavingAi] = useState(false)
@@ -257,6 +313,9 @@ export default function Settings() {
         setAdWriteAllowConnectionIds(result.adWriteAllowConnectionIds)
         setAdWriteMaxDailyBudgetCent(result.adWriteMaxDailyBudgetCent)
         setAdWriteMinTargetRoas(result.adWriteMinTargetRoas)
+        setAutoExecMode(result.autoExecMode)
+        setAutoExecAllowActions(result.autoExecAllowActions)
+        setAutoExecAllowConnectionIds(result.autoExecAllowConnectionIds)
       } catch (error) {
         if (!cancelled) setAiError(error instanceof Error ? error.message : '加载 AI 配置失败')
       } finally {
@@ -367,12 +426,15 @@ export default function Settings() {
         adWriteAllowConnectionIds: adWriteAllowConnectionIds.trim() || '*',
         adWriteMaxDailyBudgetCent: adWriteMaxDailyBudgetCent.trim(),
         adWriteMinTargetRoas: adWriteMinTargetRoas.trim(),
+        autoExecMode,
+        autoExecAllowActions: autoExecAllowActions.trim() || 'product_title',
+        autoExecAllowConnectionIds: autoExecAllowConnectionIds.trim() || '*',
       })
       if (aiApiKey.trim()) {
         setAiHasApiKey(true)
         setAiApiKey('')
       }
-      setSavedTip('AI / 平台写入 / 广告写入配置已保存；Worker 约 30 秒内拉取 LLM 配置')
+      setSavedTip('AI / 写入 / 自动执行配置已保存；Worker 约 30 秒内拉取 LLM 配置')
     } catch (error) {
       setAiError(error instanceof Error ? error.message : '保存 AI 配置失败')
     } finally {
@@ -941,12 +1003,17 @@ export default function Settings() {
                 </div>
                 <div>
                   <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">允许动作</label>
-                  <input
-                    value={platformWriteAllowActions}
+                  <select
+                    value={normalizePlatformWriteAllowActions(platformWriteAllowActions)}
                     onChange={(event) => setPlatformWriteAllowActions(event.target.value)}
-                    placeholder="title,main_image,detail,price"
                     className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
-                  />
+                  >
+                    <option value="title">标题</option>
+                    <option value="price">调价</option>
+                    <option value="title,price">标题 + 调价</option>
+                    <option value="title,main_image,detail">标题 + 主图 + 详情</option>
+                    <option value="title,main_image,detail,price">全部动作</option>
+                  </select>
                 </div>
                 <div>
                   <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">允许连接 ID</label>
@@ -1042,6 +1109,54 @@ export default function Settings() {
                       className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
                     />
                   </div>
+                </div>
+              </div>
+
+              <div className="border-t border-[#e5e7eb] pt-4 space-y-3">
+                <div>
+                  <h3 className="text-[13px] font-semibold text-[#0f1117]">自动执行闭环（T3-04）</h3>
+                  <p className="text-[11px] text-[#9ca3af] mt-0.5">
+                    默认仅建议。半自动：创建任务并写预览，需确认后应用；自动：白名单内预览并应用 Mock 写。仍受平台/广告写开关与熔断约束；保存本区时会自动补齐对应的平台/广告允许动作。
+                  </p>
+                </div>
+                <div>
+                  <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">执行模式</label>
+                  <select
+                    value={autoExecMode}
+                    onChange={(event) => setAutoExecMode(event.target.value)}
+                    className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                  >
+                    <option value="suggest_only">仅建议（默认）</option>
+                    <option value="semi">半自动（需确认）</option>
+                    <option value="auto">自动（白名单内 Mock 写）</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">
+                    允许闭环动作
+                  </label>
+                  <select
+                    value={normalizeAutoExecAllowActions(autoExecAllowActions)}
+                    onChange={(event) => setAutoExecAllowActions(event.target.value)}
+                    className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                  >
+                    <option value="product_title">商品标题</option>
+                    <option value="product_price">商品调价</option>
+                    <option value="ad_create_plan">创建广告计划</option>
+                    <option value="product_title,product_price">商品标题 + 调价</option>
+                    <option value="product_title,ad_create_plan">商品标题 + 广告计划</option>
+                    <option value="product_price,ad_create_plan">商品调价 + 广告计划</option>
+                    <option value="product_title,product_price,ad_create_plan">全部动作</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">允许连接 ID</label>
+                  <input
+                    value={autoExecAllowConnectionIds}
+                    onChange={(event) => setAutoExecAllowConnectionIds(event.target.value)}
+                    placeholder="* 或 1,2"
+                    className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                  />
                 </div>
               </div>
 

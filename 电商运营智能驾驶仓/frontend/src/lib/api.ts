@@ -262,6 +262,9 @@ export interface AiConfigFormValues {
   adWriteAllowConnectionIds: string
   adWriteMaxDailyBudgetCent: string
   adWriteMinTargetRoas: string
+  autoExecMode: string
+  autoExecAllowActions: string
+  autoExecAllowConnectionIds: string
 }
 
 function mapAiConfigListToForm(list: AiConfigListItem[]): AiConfigFormValues {
@@ -291,6 +294,11 @@ function mapAiConfigListToForm(list: AiConfigListItem[]): AiConfigFormValues {
     adWriteMaxDailyBudgetCent:
       byKey['ad_write.max_daily_budget_cent']?.configValueMasked || '500000',
     adWriteMinTargetRoas: byKey['ad_write.min_target_roas']?.configValueMasked || '2',
+    autoExecMode: byKey['auto_exec.mode']?.configValueMasked || 'suggest_only',
+    autoExecAllowActions:
+      byKey['auto_exec.allow_actions']?.configValueMasked || 'product_title',
+    autoExecAllowConnectionIds:
+      byKey['auto_exec.allow_connection_ids']?.configValueMasked || '*',
   }
 }
 
@@ -315,6 +323,9 @@ export async function fetchAiConfig(): Promise<AiConfigFormValues> {
       adWriteAllowConnectionIds: '*',
       adWriteMaxDailyBudgetCent: '500000',
       adWriteMinTargetRoas: '2',
+      autoExecMode: 'suggest_only',
+      autoExecAllowActions: 'product_title',
+      autoExecAllowConnectionIds: '*',
     }
   }
   const result = await request<{ list: AiConfigListItem[] }>('/api/v1/settings/ai-config')
@@ -338,6 +349,9 @@ export async function saveAiConfig(values: {
   adWriteAllowConnectionIds: string
   adWriteMaxDailyBudgetCent: string
   adWriteMinTargetRoas: string
+  autoExecMode: string
+  autoExecAllowActions: string
+  autoExecAllowConnectionIds: string
 }): Promise<{ success: true }> {
   if (USE_MOCK) {
     await delay(300)
@@ -386,6 +400,15 @@ export async function saveAiConfig(values: {
         {
           configKey: 'ad_write.min_target_roas',
           configValue: values.adWriteMinTargetRoas,
+        },
+        { configKey: 'auto_exec.mode', configValue: values.autoExecMode },
+        {
+          configKey: 'auto_exec.allow_actions',
+          configValue: values.autoExecAllowActions,
+        },
+        {
+          configKey: 'auto_exec.allow_connection_ids',
+          configValue: values.autoExecAllowConnectionIds,
         },
       ],
     }),
@@ -2455,6 +2478,121 @@ export async function rollbackAdWrite(requestId: number): Promise<AdWriteRequest
     }
   }
   return request(`/api/v1/ads/writes/${requestId}/rollback`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
+}
+
+export interface AutoExecPolicyView {
+  mode: 'suggest_only' | 'semi' | 'auto'
+  allowActions: string[]
+  allowConnectionIds: string[] | '*'
+  note: string
+}
+
+export interface AutoExecRunView {
+  id: number
+  mode: string
+  status: string
+  writeKind: string
+  productId: number | null
+  connectionId: number | null
+  diagnosisReportId: number | null
+  taskId: number | null
+  writeRequestId: number | null
+  errorMessage: string | null
+  input: Record<string, unknown> | null
+  result: Record<string, unknown> | null
+  createdBy: number | null
+  confirmedBy: number | null
+  confirmedAt: string | null
+  createdAt: string
+}
+
+export async function fetchAutoExecPolicy(): Promise<AutoExecPolicyView> {
+  if (USE_MOCK) {
+    await delay(100)
+    return {
+      mode: 'suggest_only',
+      allowActions: ['product_title'],
+      allowConnectionIds: '*',
+      note: '默认仅建议；半自动需确认后写；自动在白名单内预览并应用 Mock 写',
+    }
+  }
+  return request('/api/v1/auto-exec/policy')
+}
+
+export async function fetchAutoExecRuns(): Promise<{
+  policy: AutoExecPolicyView
+  list: AutoExecRunView[]
+}> {
+  if (USE_MOCK) {
+    await delay(120)
+    return { policy: await fetchAutoExecPolicy(), list: [] }
+  }
+  return request('/api/v1/auto-exec/runs')
+}
+
+export async function createAutoExecRun(body: {
+  writeKind: 'product_title' | 'product_price' | 'ad_create_plan'
+  productId?: number
+  diagnosisReportId?: number
+  connectionId?: number
+  proposedValue?: string
+  name?: string
+  dailyBudgetCent?: number
+  targetRoas?: number
+}): Promise<AutoExecRunView> {
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      id: 9201,
+      mode: 'semi',
+      status: 'pending_confirm',
+      writeKind: body.writeKind,
+      productId: body.productId ?? null,
+      connectionId: body.connectionId ?? 1,
+      diagnosisReportId: body.diagnosisReportId ?? null,
+      taskId: 8801,
+      writeRequestId: 9001,
+      errorMessage: null,
+      input: body as unknown as Record<string, unknown>,
+      result: { previewId: 9001, applied: false },
+      createdBy: 1,
+      confirmedBy: null,
+      confirmedAt: null,
+      createdAt: new Date().toISOString(),
+    }
+  }
+  return request('/api/v1/auto-exec/runs', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export async function confirmAutoExecRun(runId: number): Promise<AutoExecRunView> {
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      id: runId,
+      mode: 'semi',
+      status: 'applied',
+      writeKind: 'product_title',
+      productId: 3,
+      connectionId: 1,
+      diagnosisReportId: null,
+      taskId: 8801,
+      writeRequestId: 9001,
+      errorMessage: null,
+      input: null,
+      result: { applied: true, via: 'human_confirm' },
+      createdBy: 1,
+      confirmedBy: 1,
+      confirmedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+    }
+  }
+  return request(`/api/v1/auto-exec/runs/${runId}/confirm`, {
     method: 'POST',
     body: JSON.stringify({}),
   })

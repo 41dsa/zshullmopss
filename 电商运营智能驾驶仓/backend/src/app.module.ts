@@ -10,6 +10,7 @@ import { DashboardModule } from './dashboard/dashboard.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { ProductModule } from './product/product.module';
 import { AdsModule } from './ads/ads.module';
+import { AutoExecModule } from './auto-exec/auto-exec.module';
 import { ContentModule } from './content/content.module';
 import { TaskModule } from './task/task.module';
 import { NotificationModule } from './notification/notification.module';
@@ -51,6 +52,7 @@ import { AgentWorkerModule } from './common/agent/agent-worker.module';
     AssistantModule,
     ProductModule,
     AdsModule,
+    AutoExecModule,
     ContentModule,
     TaskModule,
     NotificationModule,

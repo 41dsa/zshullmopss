@@ -8,6 +8,7 @@ const MODULE_LABELS: Record<string, string> = {
   settings: '系统设置',
   platform: '平台接入',
   ads: '投放中心',
+  auto_exec: '自动执行',
   auth: '登录鉴权',
 }
 
@@ -36,6 +37,10 @@ const ACTION_LABELS: Record<string, string> = {
   'ad.write.preview': '广告写入预览',
   'ad.write.apply': '应用广告写入',
   'ad.write.rollback': '回滚广告写入',
+  'auto_exec.run.create': '创建自动执行',
+  'auto_exec.task.create': '自动执行建任务',
+  'auto_exec.write.apply': '自动执行应用写入',
+  'auto_exec.fallback': '自动执行回退人工',
   'ai_config.update': '更新 AI 配置',
 }
 

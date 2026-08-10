@@ -3,6 +3,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/auth/AuthContext'
 import {
   applyProductWrite,
+  confirmAutoExecRun,
+  createAutoExecRun,
   createOptimizationPackage,
   createOptimizationPlan,
   createProductDiagnosis,
@@ -12,6 +14,8 @@ import {
   fetchProductDiagnoses,
   fetchProductWrites,
   fetchProducts,
+  fetchAutoExecPolicy,
+  fetchAutoExecRuns,
   patchDiagnosisReport,
   rollbackProductWrite,
   type DiagnosisReportView,
@@ -19,6 +23,8 @@ import {
   type ProductListItemView,
   type ProductWritePolicyView,
   type ProductWriteRequestView,
+  type AutoExecPolicyView,
+  type AutoExecRunView,
 } from '@/lib/api'
 import { formatCentsToYuan, formatDateTime } from '@/lib/format'
 import {
@@ -212,6 +218,18 @@ export default function ProductCenter() {
   const [writeMessage, setWriteMessage] = useState('')
   const [writeError, setWriteError] = useState('')
   const [writeActingId, setWriteActingId] = useState<number | null>(null)
+  const [autoExecPolicy, setAutoExecPolicy] = useState<AutoExecPolicyView | null>(null)
+  const [autoExecRuns, setAutoExecRuns] = useState<AutoExecRunView[]>([])
+  const [autoExecLoading, setAutoExecLoading] = useState(false)
+  const [autoExecMessage, setAutoExecMessage] = useState('')
+  const [autoExecError, setAutoExecError] = useState('')
+  const [autoExecActingId, setAutoExecActingId] = useState<number | null>(null)
+  const [autoExecWriteKind, setAutoExecWriteKind] = useState<
+    'product_title' | 'product_price' | 'ad_create_plan'
+  >('product_title')
+  const [autoExecAdName, setAutoExecAdName] = useState('')
+  const [autoExecAdBudgetYuan, setAutoExecAdBudgetYuan] = useState('80')
+  const [autoExecAdRoas, setAutoExecAdRoas] = useState('3.5')
   const reportIdFromQuery = searchParams.get('reportId')
   const { hasRole } = useAuth()
   const canApplyWrite = hasRole('ops_lead', 'admin')
@@ -276,6 +294,22 @@ export default function ProductCenter() {
           ? (result.basicInfo.priceCent / 100).toFixed(2)
           : '',
       )
+      try {
+        const autoExec = await fetchAutoExecRuns()
+        setAutoExecPolicy(autoExec.policy)
+        setAutoExecRuns(autoExec.list.filter((item) => item.productId === productId).slice(0, 10))
+        const allowed = autoExec.policy.allowActions || []
+        if (allowed.length > 0) {
+          setAutoExecWriteKind((current) =>
+            allowed.includes(current)
+              ? current
+              : (allowed[0] as 'product_title' | 'product_price' | 'ad_create_plan'),
+          )
+        }
+      } catch {
+        const policyOnly = await fetchAutoExecPolicy().catch(() => null)
+        setAutoExecPolicy(policyOnly)
+      }
       setSelected((prev) =>
         prev && prev.id === result.basicInfo.id
           ? { ...prev, ...result.basicInfo }
@@ -489,6 +523,145 @@ export default function ProductCenter() {
     writePricingStrategy,
     reloadWrites,
   ])
+
+  const runAutoExecTitle = useCallback(async () => {
+    const productId = detail?.basicInfo.id ?? selected?.id
+    if (!productId) {
+      setAutoExecError('请先选择商品')
+      return
+    }
+    const allowed = autoExecPolicy?.allowActions || []
+    if (allowed.length > 0 && !allowed.includes(autoExecWriteKind)) {
+      setAutoExecError(`当前动作不在白名单：${autoExecWriteKind}`)
+      return
+    }
+
+    let proposedValue: string | undefined
+    let name: string | undefined
+    let dailyBudgetCent: number | undefined
+    let targetRoas: number | undefined
+
+    if (autoExecWriteKind === 'product_title') {
+      proposedValue = writeTitleDraft.trim()
+      if (!proposedValue) {
+        setAutoExecError('请先填写拟写入标题')
+        return
+      }
+    } else if (autoExecWriteKind === 'product_price') {
+      const yuan = writePriceYuanDraft.trim()
+      if (!yuan) {
+        setAutoExecError('请先填写拟调价（元）')
+        return
+      }
+      const yuanNumber = Number(yuan)
+      if (!Number.isFinite(yuanNumber) || yuanNumber < 0) {
+        setAutoExecError('拟调价须为非负数字（元）')
+        return
+      }
+      proposedValue = yuanNumber.toFixed(2)
+    } else {
+      name = autoExecAdName.trim() || `${detail?.basicInfo.productName || selected?.productName || '商品'}加投`
+      const yuan = Number(autoExecAdBudgetYuan)
+      if (!Number.isFinite(yuan) || yuan < 0) {
+        setAutoExecError('广告日预算须为非负数字（元）')
+        return
+      }
+      dailyBudgetCent = Math.round(yuan * 100)
+      if (autoExecAdRoas.trim()) {
+        const roas = Number(autoExecAdRoas)
+        if (!Number.isFinite(roas) || roas < 0) {
+          setAutoExecError('目标 ROAS 无效')
+          return
+        }
+        targetRoas = roas
+      }
+    }
+
+    if (
+      !window.confirm(
+        '将按当前自动执行模式创建 ai_auto 任务并生成 Mock 写预览（自动模式会直接应用）。是否继续？',
+      )
+    ) {
+      return
+    }
+    setAutoExecLoading(true)
+    setAutoExecError('')
+    setAutoExecMessage('')
+    try {
+      const run = await createAutoExecRun({
+        writeKind: autoExecWriteKind,
+        productId,
+        diagnosisReportId: activeDiagnosis?.id ?? detail?.latestDiagnosis?.id,
+        proposedValue,
+        name,
+        dailyBudgetCent,
+        targetRoas,
+      })
+      setAutoExecMessage(
+        `闭环已创建 · 运行 ${run.id} · 状态 ${run.status}${
+          run.taskId ? ` · 任务 ${run.taskId}` : ''
+        }`,
+      )
+      const autoExec = await fetchAutoExecRuns()
+      setAutoExecPolicy(autoExec.policy)
+      setAutoExecRuns(autoExec.list.filter((item) => item.productId === productId).slice(0, 10))
+      await reloadWrites(productId)
+      if (run.status === 'applied') {
+        await loadDetail(productId)
+        await reloadList()
+      }
+    } catch (error) {
+      setAutoExecError(error instanceof Error ? error.message : '自动执行失败')
+    } finally {
+      setAutoExecLoading(false)
+    }
+  }, [
+    detail?.basicInfo.id,
+    detail?.latestDiagnosis?.id,
+    selected?.id,
+    writeTitleDraft,
+    writePriceYuanDraft,
+    autoExecWriteKind,
+    autoExecPolicy?.allowActions,
+    autoExecAdName,
+    autoExecAdBudgetYuan,
+    autoExecAdRoas,
+    detail?.basicInfo.productName,
+    selected?.productName,
+    activeDiagnosis?.id,
+    reloadWrites,
+    loadDetail,
+    reloadList,
+  ])
+
+  const runConfirmAutoExec = useCallback(
+    async (runId: number) => {
+      if (!window.confirm(`确认应用自动执行 ${runId}？将调用 Mock 写应用。`)) return
+      setAutoExecActingId(runId)
+      setAutoExecError('')
+      setAutoExecMessage('')
+      try {
+        const run = await confirmAutoExecRun(runId)
+        setAutoExecMessage(`已确认应用 · 运行 ${run.id}`)
+        const productId = detail?.basicInfo.id ?? selected?.id
+        if (productId) {
+          const autoExec = await fetchAutoExecRuns()
+          setAutoExecPolicy(autoExec.policy)
+          setAutoExecRuns(
+            autoExec.list.filter((item) => item.productId === productId).slice(0, 10),
+          )
+          await loadDetail(productId)
+          await reloadList()
+          await reloadWrites(productId)
+        }
+      } catch (error) {
+        setAutoExecError(error instanceof Error ? error.message : '确认应用失败')
+      } finally {
+        setAutoExecActingId(null)
+      }
+    },
+    [detail?.basicInfo.id, selected?.id, loadDetail, reloadList, reloadWrites],
+  )
 
   const runWriteApply = useCallback(
     async (requestId: number) => {
@@ -1321,6 +1494,135 @@ export default function ProductCenter() {
                       </div>
                     )
                   })}
+                </div>
+              )}
+            </ModuleCard>
+
+            <ModuleCard title="建议闭环（T3-04）">
+              <div className="text-[11px] text-[#9ca3af] mb-2">
+                {autoExecPolicy?.note || '默认仅建议；半自动需确认；自动应用 Mock 写'}
+                {autoExecPolicy
+                  ? ` · 模式 ${autoExecPolicy.mode} · 白名单 ${(autoExecPolicy.allowActions || []).join(',') || '—'}`
+                  : ''}
+              </div>
+              {autoExecMessage ? (
+                <div className="text-[11px] text-[#059669] mb-2">{autoExecMessage}</div>
+              ) : null}
+              {autoExecError ? (
+                <div className="text-[11px] text-[#dc2626] mb-2">{autoExecError}</div>
+              ) : null}
+              {canApplyWrite ? (
+                <div className="space-y-2 mb-3">
+                  <label className="block min-w-[180px]">
+                    <span className="text-[11px] text-[#6b7280] block mb-1">闭环动作</span>
+                    <select
+                      value={autoExecWriteKind}
+                      onChange={(event) =>
+                        setAutoExecWriteKind(
+                          event.target.value as
+                            | 'product_title'
+                            | 'product_price'
+                            | 'ad_create_plan',
+                        )
+                      }
+                      className="w-full text-[12px] px-2 py-1.5 border border-[#e5e7eb] rounded-md bg-white"
+                    >
+                      {(autoExecPolicy?.allowActions?.length
+                        ? autoExecPolicy.allowActions
+                        : ['product_title', 'product_price', 'ad_create_plan']
+                      ).map((action) => (
+                        <option key={action} value={action}>
+                          {action === 'product_title'
+                            ? '商品标题'
+                            : action === 'product_price'
+                              ? '商品调价'
+                              : action === 'ad_create_plan'
+                                ? '创建广告计划'
+                                : action}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {autoExecWriteKind === 'ad_create_plan' ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <label>
+                        <span className="text-[11px] text-[#6b7280] block mb-1">计划名称</span>
+                        <input
+                          value={autoExecAdName}
+                          onChange={(event) => setAutoExecAdName(event.target.value)}
+                          className="w-full text-[12px] px-2 py-1.5 border border-[#e5e7eb] rounded-md"
+                          placeholder="可留空自动生成"
+                        />
+                      </label>
+                      <label>
+                        <span className="text-[11px] text-[#6b7280] block mb-1">日预算（元）</span>
+                        <input
+                          value={autoExecAdBudgetYuan}
+                          onChange={(event) => setAutoExecAdBudgetYuan(event.target.value)}
+                          className="w-full text-[12px] px-2 py-1.5 border border-[#e5e7eb] rounded-md"
+                        />
+                      </label>
+                      <label>
+                        <span className="text-[11px] text-[#6b7280] block mb-1">目标 ROAS</span>
+                        <input
+                          value={autoExecAdRoas}
+                          onChange={(event) => setAutoExecAdRoas(event.target.value)}
+                          className="w-full text-[12px] px-2 py-1.5 border border-[#e5e7eb] rounded-md"
+                        />
+                      </label>
+                    </div>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={autoExecLoading || !detail?.basicInfo.id}
+                    onClick={() => void runAutoExecTitle()}
+                    className="text-[11px] px-2 py-1.5 rounded-md bg-[#7c2d12] text-white hover:bg-[#9a3412] disabled:opacity-50"
+                  >
+                    {autoExecLoading
+                      ? '执行中…'
+                      : autoExecWriteKind === 'product_title'
+                        ? '用当前标题启动闭环'
+                        : autoExecWriteKind === 'product_price'
+                          ? '用当前调价启动闭环'
+                          : '启动广告计划闭环'}
+                  </button>
+                </div>
+              ) : (
+                <div className="text-[11px] text-[#9ca3af] mb-3">需主管/管理员启动闭环</div>
+              )}
+              {autoExecRuns.length === 0 ? (
+                <EmptyBlock text="暂无本商品自动执行记录" />
+              ) : (
+                <div className="space-y-2">
+                  {autoExecRuns.map((item) => (
+                    <div
+                      key={item.id}
+                      className="border border-[#e5e7eb] rounded-lg p-3 text-[12px] space-y-1"
+                    >
+                      <div className="flex justify-between gap-2">
+                        <span className="font-medium">
+                          {item.writeKind} · {item.status} · 运行 {item.id}
+                          {item.taskId != null ? ` · 任务 ${item.taskId}` : ''}
+                        </span>
+                        <span className="text-[11px] text-[#9ca3af]">
+                          {formatDateTime(item.createdAt)}
+                        </span>
+                      </div>
+                      {item.errorMessage ? (
+                        <div className="text-[#dc2626] text-[11px]">{item.errorMessage}</div>
+                      ) : null}
+                      {item.status === 'pending_confirm' && canApplyWrite ? (
+                        <button
+                          type="button"
+                          disabled={autoExecActingId === item.id}
+                          onClick={() => void runConfirmAutoExec(item.id)}
+                          className="text-[11px] px-2 py-1 rounded-md border border-[#bbf7d0] text-[#166534] bg-[#f0fdf4] disabled:opacity-50"
+                        >
+                          {autoExecActingId === item.id ? '应用中…' : '确认应用'}
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
                 </div>
               )}
             </ModuleCard>

@@ -86,6 +86,22 @@ export const AI_CONFIG_DEFS: ReadonlyArray<{
     defaultValue: '2',
     description: '目标 ROAS 下限；空或 0 表示不限制',
   },
+  {
+    key: 'auto_exec.mode',
+    defaultValue: 'suggest_only',
+    description: '自动执行模式：suggest_only|semi|auto（默认仅建议）',
+  },
+  {
+    key: 'auto_exec.allow_actions',
+    defaultValue: 'product_title',
+    description:
+      '允许闭环的动作（逗号分隔）：product_title,product_price,ad_create_plan',
+  },
+  {
+    key: 'auto_exec.allow_connection_ids',
+    defaultValue: '*',
+    description: '允许自动执行的连接 ID（逗号分隔）；* 表示全部',
+  },
 ];
 
 export const AI_CONFIG_SECRET_KEYS = new Set(
