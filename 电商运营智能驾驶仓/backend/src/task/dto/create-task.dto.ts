@@ -51,4 +51,11 @@ export class CreateTaskDto {
   @IsInt()
   @Min(1)
   productId?: number;
+
+  /** 指定一级审批人；缺省按 ops_lead 角色通知 */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  approverId?: number;
 }

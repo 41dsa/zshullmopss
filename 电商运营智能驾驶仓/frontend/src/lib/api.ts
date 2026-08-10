@@ -732,6 +732,17 @@ export interface OpsTaskStepView {
   isDone: boolean
 }
 
+export interface OpsTaskApprovalView {
+  id: number
+  stepOrder: number
+  approverId: number | null
+  roleHint: string | null
+  status: string
+  comment: string | null
+  actedBy: number | null
+  actedAt: string | null
+}
+
 export interface OpsTaskView {
   id: number
   title: string
@@ -745,7 +756,22 @@ export interface OpsTaskView {
   productId: number | null
   diagnosisReportId: number | null
   aiSessionId: number | null
+  approverId: number | null
+  rejectReason: string | null
+  reviewEnteredAt: string | null
+  approvalStep: number
+  approvalEscalated: boolean
+  approvals: OpsTaskApprovalView[]
   steps: OpsTaskStepView[]
+}
+
+const EMPTY_APPROVAL_FIELDS = {
+  approverId: null as number | null,
+  rejectReason: null as string | null,
+  reviewEnteredAt: null as string | null,
+  approvalStep: 0,
+  approvalEscalated: false,
+  approvals: [] as OpsTaskApprovalView[],
 }
 
 const MOCK_TODAY_TASKS: OpsTaskView[] = [
@@ -762,6 +788,7 @@ const MOCK_TODAY_TASKS: OpsTaskView[] = [
     productId: null,
     diagnosisReportId: null,
     aiSessionId: null,
+    ...EMPTY_APPROVAL_FIELDS,
     steps: [
       { id: 1, taskId: 1, stepOrder: 1, stepContent: '抽检 3 条文案质量', isDone: false },
       { id: 2, taskId: 1, stepOrder: 2, stepContent: '标记可发布清单', isDone: false },
@@ -780,6 +807,7 @@ const MOCK_TODAY_TASKS: OpsTaskView[] = [
     productId: null,
     diagnosisReportId: null,
     aiSessionId: null,
+    ...EMPTY_APPROVAL_FIELDS,
     steps: [
       { id: 3, taskId: 2, stepOrder: 1, stepContent: '导出近 7 日价差', isDone: true },
       { id: 4, taskId: 2, stepOrder: 2, stepContent: '提交调价建议', isDone: false },
@@ -828,6 +856,7 @@ export async function fetchTasks(params?: {
         productId: null,
         diagnosisReportId: null,
         aiSessionId: null,
+        ...EMPTY_APPROVAL_FIELDS,
         steps: [],
       },
       {
@@ -843,6 +872,30 @@ export async function fetchTasks(params?: {
         productId: null,
         diagnosisReportId: null,
         aiSessionId: null,
+        ...EMPTY_APPROVAL_FIELDS,
+        approvalStep: 1,
+        approvals: [
+          {
+            id: 1,
+            stepOrder: 1,
+            approverId: null,
+            roleHint: 'ops_lead',
+            status: 'pending',
+            comment: null,
+            actedBy: null,
+            actedAt: null,
+          },
+          {
+            id: 2,
+            stepOrder: 2,
+            approverId: null,
+            roleHint: 'admin',
+            status: 'pending',
+            comment: null,
+            actedBy: null,
+            actedAt: null,
+          },
+        ],
         steps: [],
       },
     ]
@@ -883,6 +936,7 @@ export async function createTask(body: {
   description?: string
   priority: 'high' | 'medium' | 'low'
   assigneeId?: number
+  approverId?: number
   dueAt?: string
   steps: string[]
   productId?: number
@@ -949,20 +1003,36 @@ export async function patchTaskStep(
 export async function approveTask(
   taskId: number,
   body: { approved: boolean; comment?: string },
-): Promise<{ taskId: number; status: string }> {
+): Promise<{ taskId: number; status: string; approvalStep: number }> {
   if (USE_MOCK) {
     await delay(200)
+    if (!body.approved && !body.comment?.trim()) throw new Error('驳回时必须填写原因')
     const found = MOCK_TODAY_TASKS.find((item) => item.id === taskId)
     if (!found) throw new Error('任务不存在')
     if (found.status !== 'pending_review') throw new Error('仅待审核任务可审批')
-    const status = body.approved ? 'done' : 'in_progress'
-    found.status = status
-    return { taskId, status }
+    if (!body.approved) {
+      found.status = 'in_progress'
+      found.rejectReason = body.comment!.trim()
+      return { taskId, status: found.status, approvalStep: found.approvalStep || 1 }
+    }
+    const pending = found.approvals.find((row) => row.status === 'pending')
+    if (pending) pending.status = 'approved'
+    const next = found.approvals.find((row) => row.status === 'pending')
+    if (next) {
+      found.approvalStep = next.stepOrder
+      return { taskId, status: 'pending_review', approvalStep: found.approvalStep }
+    }
+    found.status = 'done'
+    found.rejectReason = null
+    return { taskId, status: 'done', approvalStep: found.approvalStep || 1 }
   }
-  return request<{ taskId: number; status: string }>(`/api/v1/tasks/${taskId}/approve`, {
-    method: 'POST',
-    body: JSON.stringify(body),
-  })
+  return request<{ taskId: number; status: string; approvalStep: number }>(
+    `/api/v1/tasks/${taskId}/approve`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+  )
 }
 
 export interface SiteNotificationView {

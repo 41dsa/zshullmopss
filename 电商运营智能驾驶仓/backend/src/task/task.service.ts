@@ -8,8 +8,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { RequestUser } from '../auth/jwt.strategy';
 import { AuditLog } from './entities/audit-log.entity';
+import { OpsTaskApproval } from './entities/ops-task-approval.entity';
 import { OpsTaskStep } from './entities/ops-task-step.entity';
 import { OpsTask } from './entities/ops-task.entity';
+import { TaskApprovalService } from './task-approval.service';
 import {
   assertCanEnterPendingReview,
   assertValidStatusTransition,
@@ -28,6 +30,17 @@ export interface OpsTaskStepView {
   isDone: boolean;
 }
 
+export interface OpsTaskApprovalView {
+  id: number;
+  stepOrder: number;
+  approverId: number | null;
+  roleHint: string | null;
+  status: string;
+  comment: string | null;
+  actedBy: number | null;
+  actedAt: string | null;
+}
+
 export interface OpsTaskView {
   id: number;
   title: string;
@@ -41,6 +54,12 @@ export interface OpsTaskView {
   productId: number | null;
   diagnosisReportId: number | null;
   aiSessionId: number | null;
+  approverId: number | null;
+  rejectReason: string | null;
+  reviewEnteredAt: string | null;
+  approvalStep: number;
+  approvalEscalated: boolean;
+  approvals: OpsTaskApprovalView[];
   steps: OpsTaskStepView[];
 }
 
@@ -57,6 +76,7 @@ export class TaskService {
     @InjectRepository(OpsTask)
     private readonly taskRepository: Repository<OpsTask>,
     private readonly dataSource: DataSource,
+    private readonly taskApprovalService: TaskApprovalService,
   ) {}
 
   /**
@@ -80,7 +100,7 @@ export class TaskService {
     applyVisibilityFilter(qb, user);
 
     const rows = await qb.getMany();
-    const list = rows.map(toTaskView).sort(compareTodayTasks);
+    const list = (await this.toTaskViews(rows)).sort(compareTodayTasks);
     return { list };
   }
 
@@ -120,7 +140,7 @@ export class TaskService {
     });
     const order = new Map(ids.map((id, index) => [id, index]));
     rows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
-    return { list: rows.map(toTaskView), total };
+    return { list: await this.toTaskViews(rows), total };
   }
 
   async getTaskStats(
@@ -171,7 +191,8 @@ export class TaskService {
       throw new NotFoundException('任务不存在');
     }
     assertCanViewTask(user, task);
-    return toTaskView(task);
+    const [view] = await this.toTaskViews([task]);
+    return view;
   }
 
   async createManualTask(
@@ -184,6 +205,7 @@ export class TaskService {
       dueAt?: string;
       steps: string[];
       productId?: number;
+      approverId?: number;
       /** 默认 manual；诊断/助手转任务传 ai_suggestion */
       source?: 'manual' | 'ai_suggestion' | 'ai_auto';
       diagnosisReportId?: number;
@@ -226,7 +248,10 @@ export class TaskService {
           diagnosisReportId:
             body.diagnosisReportId != null ? String(body.diagnosisReportId) : null,
           aiSessionId: body.aiSessionId != null ? String(body.aiSessionId) : null,
+          approverId: body.approverId != null ? String(body.approverId) : null,
           remindSent: false,
+          approvalStep: 0,
+          approvalEscalated: false,
         }),
       );
 
@@ -256,42 +281,67 @@ export class TaskService {
       dueAt?: string | null;
       title?: string;
       description?: string | null;
+      approverId?: number | null;
     },
   ): Promise<OpsTaskView> {
     assertCanAccessTasks(user);
-    const task = await this.taskRepository.findOne({
-      where: { id: String(taskId) },
-      relations: { steps: true },
-    });
-    if (!task) {
-      throw new NotFoundException('任务不存在');
-    }
-    assertCanEditTask(user, task);
 
-    if (body.status != null && body.status !== task.status) {
-      assertValidStatusTransition(task.status, body.status);
-      assertCanSetStatus(user, task.status, body.status);
-      assertCanEnterPendingReview(body.status, task.steps ?? []);
-      task.status = body.status;
-    }
-    if (body.title != null) {
-      task.title = body.title.trim().slice(0, 256);
-    }
-    if (body.description !== undefined) {
-      task.description = body.description?.trim() || null;
-    }
-    if (body.dueAt !== undefined) {
-      task.dueAt = body.dueAt ? new Date(body.dueAt) : null;
-    }
-    if (body.assigneeId != null) {
-      if (isSelfOnlyOperator(user.roleCodes) && body.assigneeId !== user.id) {
-        throw new ForbiddenException('只能将任务指派给自己');
+    await this.dataSource.transaction(async (manager) => {
+      const taskRepo = manager.getRepository(OpsTask);
+      const task = await taskRepo.findOne({
+        where: { id: String(taskId) },
+        relations: { steps: true },
+      });
+      if (!task) {
+        throw new NotFoundException('任务不存在');
       }
-      task.assigneeId = String(body.assigneeId);
-    }
+      assertCanEditTask(user, task);
+      const previousStatus = task.status;
 
-    task.updatedAt = new Date();
-    await this.taskRepository.save(task);
+      if (body.status != null && body.status !== task.status) {
+        if (
+          task.status === 'pending_review' &&
+          (body.status === 'done' || body.status === 'in_progress')
+        ) {
+          throw new BadRequestException('待审核任务请使用审批接口通过或驳回');
+        }
+        // 允许从 todo 直接提交待审：先落到进行中
+        if (task.status === 'todo' && body.status === 'pending_review') {
+          assertValidStatusTransition(task.status, 'in_progress');
+          task.status = 'in_progress';
+        }
+        assertValidStatusTransition(task.status, body.status);
+        assertCanSetStatus(user, previousStatus, body.status);
+        assertCanEnterPendingReview(body.status, task.steps ?? []);
+        task.status = body.status;
+      }
+      if (body.title != null) {
+        task.title = body.title.trim().slice(0, 256);
+      }
+      if (body.description !== undefined) {
+        task.description = body.description?.trim() || null;
+      }
+      if (body.dueAt !== undefined) {
+        task.dueAt = body.dueAt ? new Date(body.dueAt) : null;
+      }
+      if (body.assigneeId != null) {
+        if (isSelfOnlyOperator(user.roleCodes) && body.assigneeId !== user.id) {
+          throw new ForbiddenException('只能将任务指派给自己');
+        }
+        task.assigneeId = String(body.assigneeId);
+      }
+      if (body.approverId !== undefined) {
+        task.approverId = body.approverId == null ? null : String(body.approverId);
+      }
+
+      if (previousStatus !== 'pending_review' && task.status === 'pending_review') {
+        await this.taskApprovalService.startReviewFlow(manager, task);
+      }
+
+      task.updatedAt = new Date();
+      await taskRepo.save(task);
+    });
+
     return this.getTaskById(user, taskId);
   }
 
@@ -326,10 +376,19 @@ export class TaskService {
 
       const steps = task.steps ?? [];
       const progressPercent = calcProgressPercent(steps, task.status);
+      const previousStatus = task.status;
       const nextStatus = deriveStatusFromProgress(task.status, progressPercent);
       if (nextStatus !== task.status) {
+        // 一步勾选到 100% 时会跳过 in_progress，补中间态以满足状态机
+        if (task.status === 'todo' && nextStatus === 'pending_review') {
+          assertValidStatusTransition(task.status, 'in_progress');
+          task.status = 'in_progress';
+        }
         assertValidStatusTransition(task.status, nextStatus);
         task.status = nextStatus;
+      }
+      if (previousStatus !== 'pending_review' && task.status === 'pending_review') {
+        await this.taskApprovalService.startReviewFlow(manager, task);
       }
       task.progressPercent = progressPercent;
       task.updatedAt = new Date();
@@ -340,17 +399,21 @@ export class TaskService {
   }
 
   /**
-   * 主管审批：通过 → done；驳回 → in_progress。写入 audit_log。
+   * 审批：按当前 pending 步骤通过/驳回；高优可能多级。写入 audit_log 与站内提醒。
    */
   async approveTask(
     user: RequestUser,
     taskId: number,
     body: { approved: boolean; comment?: string },
-  ): Promise<{ taskId: number; status: string }> {
-    assertCanApprove(user);
+  ): Promise<{ taskId: number; status: string; approvalStep: number }> {
+    const comment = body.comment?.trim() || '';
+    if (!body.approved && !comment) {
+      throw new BadRequestException('驳回时必须填写原因');
+    }
 
     return this.dataSource.transaction(async (manager) => {
       const taskRepo = manager.getRepository(OpsTask);
+      const approvalRepo = manager.getRepository(OpsTaskApproval);
       const auditRepo = manager.getRepository(AuditLog);
       const task = await taskRepo.findOne({ where: { id: String(taskId) } });
       if (!task) {
@@ -360,13 +423,89 @@ export class TaskService {
         throw new BadRequestException('仅待审核任务可审批');
       }
 
-      const nextStatus = body.approved ? 'done' : 'in_progress';
-      assertValidStatusTransition(task.status, nextStatus);
-      task.status = nextStatus;
-      task.updatedAt = new Date();
+      let current = await this.taskApprovalService.findCurrentPendingStep(manager, task.id);
+      if (!current) {
+        // 兼容旧数据：现场生成一级步骤
+        await this.taskApprovalService.startReviewFlow(manager, task);
+        await taskRepo.save(task);
+        current = await this.taskApprovalService.findCurrentPendingStep(manager, task.id);
+      }
+      if (!current) {
+        throw new BadRequestException('未找到待处理审批步骤');
+      }
+      if (!this.taskApprovalService.canActOnStep(user.id, user.roleCodes, current)) {
+        throw new ForbiddenException('当前审批步骤无权处理');
+      }
+
+      const now = new Date();
+      current.status = body.approved ? 'approved' : 'rejected';
+      current.comment = comment || null;
+      current.actedBy = String(user.id);
+      current.actedAt = now;
+      await approvalRepo.save(current);
+
+      let nextStatus = task.status;
+      if (!body.approved) {
+        nextStatus = 'in_progress';
+        assertValidStatusTransition(task.status, nextStatus);
+        task.status = nextStatus;
+        task.rejectReason = comment.slice(0, 500);
+        task.approvalStep = current.stepOrder;
+        const remaining = await approvalRepo.find({
+          where: { taskId: task.id, status: 'pending' },
+        });
+        for (const row of remaining) {
+          row.status = 'skipped';
+          await approvalRepo.save(row);
+        }
+        if (task.assigneeId) {
+          await this.taskApprovalService.notifyUsers(
+            manager,
+            [task.assigneeId],
+            '任务已驳回',
+            `「${task.title}」被驳回：${comment}`,
+            'task_rejected',
+            taskId,
+          );
+        }
+      } else {
+        const nextStep = await this.taskApprovalService.findCurrentPendingStep(manager, task.id);
+        if (nextStep) {
+          task.approvalStep = nextStep.stepOrder;
+          const recipients = await this.taskApprovalService.resolveStepRecipients(
+            manager,
+            nextStep,
+          );
+          await this.taskApprovalService.notifyUsers(
+            manager,
+            recipients,
+            '任务待二级审核',
+            `「${task.title}」一级已通过，请继续审批`,
+            'task_pending_review',
+            taskId,
+          );
+        } else {
+          nextStatus = 'done';
+          assertValidStatusTransition(task.status, nextStatus);
+          task.status = nextStatus;
+          task.rejectReason = null;
+          task.approvalStep = current.stepOrder;
+          if (task.assigneeId) {
+            await this.taskApprovalService.notifyUsers(
+              manager,
+              [task.assigneeId],
+              '任务已通过',
+              `「${task.title}」已审批通过`,
+              'task_approved',
+              taskId,
+            );
+          }
+        }
+      }
+
+      task.updatedAt = now;
       await taskRepo.save(task);
 
-      const comment = body.comment?.trim() || '';
       await auditRepo.save(
         auditRepo.create({
           userId: String(user.id),
@@ -377,21 +516,34 @@ export class TaskService {
             taskId,
             approved: body.approved,
             comment: comment || null,
+            approvalStep: current.stepOrder,
           }),
           toolResultSummary: null,
-          outputSummary: JSON.stringify({ taskId, status: nextStatus }),
+          outputSummary: JSON.stringify({
+            taskId,
+            status: task.status,
+            approvalStep: task.approvalStep,
+          }),
           success: true,
         }),
       );
 
-      return { taskId, status: nextStatus };
+      return { taskId, status: task.status, approvalStep: task.approvalStep };
     });
   }
-}
 
-function assertCanApprove(user: RequestUser): void {
-  if (!user.roleCodes.includes('ops_lead') && !user.roleCodes.includes('admin')) {
-    throw new ForbiddenException('仅主管可审批');
+  private async toTaskViews(tasks: OpsTask[]): Promise<OpsTaskView[]> {
+    if (tasks.length === 0) return [];
+    const approvals = await this.taskApprovalService.listApprovalsForTasks(
+      tasks.map((task) => task.id),
+    );
+    const byTask = new Map<string, OpsTaskApproval[]>();
+    for (const row of approvals) {
+      const list = byTask.get(row.taskId) ?? [];
+      list.push(row);
+      byTask.set(row.taskId, list);
+    }
+    return tasks.map((task) => toTaskView(task, byTask.get(task.id) ?? []));
   }
 }
 
@@ -488,7 +640,7 @@ function compareTodayTasks(left: OpsTaskView, right: OpsTaskView): number {
   return leftDue.localeCompare(rightDue);
 }
 
-function toTaskView(task: OpsTask): OpsTaskView {
+function toTaskView(task: OpsTask, approvals: OpsTaskApproval[] = []): OpsTaskView {
   const steps = [...(task.steps ?? [])].sort((a, b) => a.stepOrder - b.stepOrder);
   return {
     id: Number(task.id),
@@ -504,6 +656,21 @@ function toTaskView(task: OpsTask): OpsTaskView {
     diagnosisReportId:
       task.diagnosisReportId == null ? null : Number(task.diagnosisReportId),
     aiSessionId: task.aiSessionId == null ? null : Number(task.aiSessionId),
+    approverId: task.approverId == null ? null : Number(task.approverId),
+    rejectReason: task.rejectReason ?? null,
+    reviewEnteredAt: task.reviewEnteredAt ? task.reviewEnteredAt.toISOString() : null,
+    approvalStep: task.approvalStep ?? 0,
+    approvalEscalated: Boolean(task.approvalEscalated),
+    approvals: approvals.map((row) => ({
+      id: Number(row.id),
+      stepOrder: row.stepOrder,
+      approverId: row.approverId == null ? null : Number(row.approverId),
+      roleHint: row.roleHint,
+      status: row.status,
+      comment: row.comment,
+      actedBy: row.actedBy == null ? null : Number(row.actedBy),
+      actedAt: row.actedAt ? row.actedAt.toISOString() : null,
+    })),
     steps: steps.map((step) => ({
       id: Number(step.id),
       taskId: Number(step.taskId),

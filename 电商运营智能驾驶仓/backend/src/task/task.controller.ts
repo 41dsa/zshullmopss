@@ -64,7 +64,7 @@ export class TaskController {
   }
 
   @Post(':taskId/approve')
-  @Roles('ops_lead', 'admin')
+  @Roles('operator', 'ops_lead', 'admin')
   approve(
     @CurrentUser() user: RequestUser,
     @Param('taskId', ParseIntPipe) taskId: number,

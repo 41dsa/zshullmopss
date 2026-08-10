@@ -33,6 +33,11 @@ interface BoardTask {
   aiGenerated: boolean
   tags: string[]
   source: string
+  approverId: number | null
+  rejectReason: string | null
+  approvalStep: number
+  approvalEscalated: boolean
+  approvals: OpsTaskView['approvals']
 }
 
 function boardToApiStatus(status: BoardStatus): Exclude<ApiStatus, ''> {
@@ -84,7 +89,37 @@ function mapApiTask(task: OpsTaskView, usersById: Map<number, MemberUser>): Boar
     aiGenerated: task.source !== 'manual',
     tags: [task.source],
     source: task.source,
+    approverId: task.approverId ?? null,
+    rejectReason: task.rejectReason ?? null,
+    approvalStep: task.approvalStep ?? 0,
+    approvalEscalated: Boolean(task.approvalEscalated),
+    approvals: task.approvals ?? [],
   }
+}
+
+function canActOnTaskApproval(
+  roleCodes: string[] | undefined,
+  userId: number | undefined,
+  task: BoardTask,
+): boolean {
+  if (!roleCodes || userId == null) return false
+  if (roleCodes.includes('admin')) return true
+  const pending = task.approvals.find((row) => row.status === 'pending')
+  if (!pending) {
+    return roleCodes.includes('ops_lead')
+  }
+  if (pending.approverId != null && pending.approverId === userId) return true
+  if (pending.roleHint && roleCodes.includes(pending.roleHint)) return true
+  return false
+}
+
+function approvalStepLabel(task: BoardTask): string {
+  const pending = task.approvals.find((row) => row.status === 'pending')
+  if (!pending) return `第 ${Math.max(1, task.approvalStep)} 级`
+  if (pending.roleHint === 'admin') return '二级·管理员'
+  if (pending.approverId != null) return `一级·指定审批人`
+  if (pending.roleHint === 'ops_lead') return '一级·主管'
+  return `第 ${pending.stepOrder} 级`
 }
 
 const emptyStats: TaskStatsView = { todo: 0, inProgress: 0, pendingReview: 0, done: 0 }
@@ -94,7 +129,6 @@ export default function TaskCenter() {
   const focusTaskId = Number(searchParams.get('taskId') || 0) || null
   const me = getStoredUser()
   const canTeamScope = Boolean(me?.roleCodes.includes('ops_lead') || me?.roleCodes.includes('admin'))
-  const canApprove = canTeamScope
 
   const [tasks, setTasks] = useState<BoardTask[]>([])
   const [stats, setStats] = useState<TaskStatsView>(emptyStats)
@@ -109,11 +143,15 @@ export default function TaskCenter() {
   const [showCreate, setShowCreate] = useState(false)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState('')
+  const [rejectTaskId, setRejectTaskId] = useState<number | null>(null)
+  const [rejectReasonDraft, setRejectReasonDraft] = useState('')
+  const [rejecting, setRejecting] = useState(false)
   const [form, setForm] = useState({
     title: '',
     description: '',
     priority: 'medium' as 'high' | 'medium' | 'low',
     assigneeId: '',
+    approverId: '',
     dueAt: '',
     stepsText: '确认需求\n执行并反馈',
   })
@@ -194,11 +232,16 @@ export default function TaskCenter() {
     }
     // 待审核 → 通过/驳回：走审批接口（写审计）
     if (current.apiStatus === 'pending_review' && (target === 'done' || target === 'in_progress')) {
-      if (!canApprove) {
-        setActionError('仅主管可审批通过或驳回')
+      if (!canActOnTaskApproval(me?.roleCodes, me?.id, current)) {
+        setActionError('当前步骤无权审批')
         return
       }
-      await runApprove(id, target === 'done')
+      if (target === 'in_progress') {
+        setRejectTaskId(id)
+        setRejectReasonDraft('')
+        return
+      }
+      await runApprove(id, true)
       return
     }
     try {
@@ -218,23 +261,28 @@ export default function TaskCenter() {
   async function runApprove(taskId: number, approved: boolean, comment?: string) {
     setActionError('')
     try {
-      const result = await approveTask(taskId, { approved, comment })
-      setTasks((prev) =>
-        prev.map((task) =>
-          task.id === taskId
-            ? {
-                ...task,
-                apiStatus: result.status as Exclude<ApiStatus, ''>,
-                status: mapApiStatus(result.status),
-              }
-            : task,
-        ),
-      )
-      const scope = canTeamScope ? 'team' : 'self'
-      setStats(await fetchTaskStats(scope))
+      await approveTask(taskId, { approved, comment })
+      await reload()
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '审批失败')
       await reload()
+    }
+  }
+
+  async function submitReject() {
+    if (rejectTaskId == null) return
+    const comment = rejectReasonDraft.trim()
+    if (!comment) {
+      setActionError('驳回时必须填写原因')
+      return
+    }
+    setRejecting(true)
+    try {
+      await runApprove(rejectTaskId, false, comment)
+      setRejectTaskId(null)
+      setRejectReasonDraft('')
+    } finally {
+      setRejecting(false)
     }
   }
 
@@ -271,6 +319,7 @@ export default function TaskCenter() {
         description: form.description.trim() || undefined,
         priority: form.priority,
         assigneeId: form.assigneeId ? Number(form.assigneeId) : undefined,
+        approverId: form.approverId ? Number(form.approverId) : undefined,
         dueAt: form.dueAt ? new Date(form.dueAt).toISOString() : undefined,
         steps,
       })
@@ -280,6 +329,7 @@ export default function TaskCenter() {
         description: '',
         priority: 'medium',
         assigneeId: '',
+        approverId: '',
         dueAt: '',
         stepsText: '确认需求\n执行并反馈',
       })
@@ -428,6 +478,19 @@ export default function TaskCenter() {
                     </div>
                     <h4 className="text-[12px] font-semibold text-[#0f1117] leading-snug mb-1.5">{task.title}</h4>
                     <p className="text-[11px] text-[#6b7280] leading-relaxed mb-2 line-clamp-2">{task.desc}</p>
+                    {task.rejectReason ? (
+                      <div className="mb-2 text-[11px] text-[#b45309] bg-[#fffbeb] border border-[#fde68a] rounded-md px-2 py-1.5">
+                        驳回原因：{task.rejectReason}
+                      </div>
+                    ) : null}
+                    {task.apiStatus === 'pending_review' ? (
+                      <div className="mb-2 text-[10px] text-[#92400e] flex flex-wrap gap-2">
+                        <span>审批：{approvalStepLabel(task)}</span>
+                        {task.approvalEscalated ? (
+                          <span className="text-[#dc2626]">已超时升级</span>
+                        ) : null}
+                      </div>
+                    ) : null}
                     <div className="flex items-center justify-between">
                       <div className="flex gap-1 flex-wrap">
                         {task.tags.map((tag) => (
@@ -474,7 +537,8 @@ export default function TaskCenter() {
                         </div>
                       </div>
                     ) : null}
-                    {canApprove && task.apiStatus === 'pending_review' ? (
+                    {canActOnTaskApproval(me?.roleCodes, me?.id, task) &&
+                    task.apiStatus === 'pending_review' ? (
                       <div className="mt-2 flex gap-2">
                         <button
                           type="button"
@@ -490,8 +554,9 @@ export default function TaskCenter() {
                           type="button"
                           onClick={(event) => {
                             event.stopPropagation()
-                            const comment = window.prompt('驳回原因（可选）') ?? undefined
-                            void runApprove(task.id, false, comment || undefined)
+                            setRejectTaskId(task.id)
+                            setRejectReasonDraft('')
+                            setActionError('')
                           }}
                           className="flex-1 text-[11px] font-medium text-[#b45309] bg-[#fffbeb] border border-[#fde68a] hover:bg-[#fef3c7] rounded-md py-1.5"
                         >
@@ -572,6 +637,29 @@ export default function TaskCenter() {
                 </select>
               </label>
             </div>
+            {canTeamScope ? (
+              <label className="block space-y-1">
+                <span className="text-[11px] text-[#6b7280]">指定审批人（可选，默认主管）</span>
+                <select
+                  value={form.approverId}
+                  onChange={(event) => setForm((prev) => ({ ...prev, approverId: event.target.value }))}
+                  className="w-full border border-[#e5e7eb] rounded-md px-3 py-2 text-[13px]"
+                >
+                  <option value="">默认主管审批</option>
+                  {users
+                    .filter((user) =>
+                      user.roleCodes.some(
+                        (code) => code === 'operator' || code === 'ops_lead' || code === 'admin',
+                      ),
+                    )
+                    .map((user) => (
+                      <option key={user.id} value={user.id}>
+                        {user.displayName}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            ) : null}
             <label className="block space-y-1">
               <span className="text-[11px] text-[#6b7280]">截止时间</span>
               <input
@@ -607,6 +695,54 @@ export default function TaskCenter() {
               </button>
             </div>
           </form>
+        </div>
+      ) : null}
+
+      {rejectTaskId != null ? (
+        <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-xl border border-[#e5e7eb] p-5 space-y-3 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-[14px] font-semibold text-[#0f1117]">填写驳回原因</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setRejectTaskId(null)
+                  setRejectReasonDraft('')
+                }}
+                className="text-[12px] text-[#6b7280]"
+              >
+                关闭
+              </button>
+            </div>
+            <textarea
+              value={rejectReasonDraft}
+              onChange={(event) => setRejectReasonDraft(event.target.value)}
+              className="w-full border border-[#e5e7eb] rounded-md px-3 py-2 text-[13px] min-h-[96px]"
+              placeholder="请说明需要补充或修改的内容"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setRejectTaskId(null)
+                  setRejectReasonDraft('')
+                }}
+                className="text-[12px] px-3 py-1.5 border border-[#e5e7eb] rounded-md"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={rejecting}
+                onClick={() => {
+                  void submitReject()
+                }}
+                className="text-[12px] px-3 py-1.5 rounded-md bg-[#b45309] text-white disabled:opacity-60"
+              >
+                {rejecting ? '提交中…' : '确认驳回'}
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
     </div>

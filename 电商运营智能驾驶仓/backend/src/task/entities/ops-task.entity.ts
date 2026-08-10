@@ -45,6 +45,21 @@ export class OpsTask {
   @Column({ name: 'remind_sent', type: 'boolean', default: false })
   remindSent!: boolean;
 
+  @Column({ name: 'approver_id', type: 'bigint', nullable: true })
+  approverId!: string | null;
+
+  @Column({ name: 'review_entered_at', type: 'timestamptz', nullable: true })
+  reviewEnteredAt!: Date | null;
+
+  @Column({ name: 'reject_reason', type: 'varchar', length: 500, nullable: true })
+  rejectReason!: string | null;
+
+  @Column({ name: 'approval_step', type: 'smallint', default: 0 })
+  approvalStep!: number;
+
+  @Column({ name: 'approval_escalated', type: 'boolean', default: false })
+  approvalEscalated!: boolean;
+
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;
 

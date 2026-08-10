@@ -264,6 +264,11 @@ CREATE TABLE IF NOT EXISTS ops_task (
   diagnosis_report_id  bigint REFERENCES diagnosis_report (id),
   ai_session_id        bigint REFERENCES ai_session (id),
   remind_sent          boolean      NOT NULL DEFAULT false,
+  approver_id          bigint REFERENCES sys_user (id),
+  review_entered_at    timestamptz,
+  reject_reason        varchar(500),
+  approval_step        smallint     NOT NULL DEFAULT 0,
+  approval_escalated   boolean      NOT NULL DEFAULT false,
   created_at           timestamptz  NOT NULL DEFAULT now(),
   updated_at           timestamptz  NOT NULL DEFAULT now()
 );
@@ -271,6 +276,8 @@ CREATE INDEX IF NOT EXISTS idx_task_status_due ON ops_task (status, due_at);
 CREATE INDEX IF NOT EXISTS idx_task_assignee_status ON ops_task (assignee_id, status);
 CREATE INDEX IF NOT EXISTS idx_task_source ON ops_task (source);
 CREATE INDEX IF NOT EXISTS idx_task_due_remind ON ops_task (due_at) WHERE remind_sent = false AND status <> 'done';
+CREATE INDEX IF NOT EXISTS idx_task_review_entered ON ops_task (status, review_entered_at)
+  WHERE status = 'pending_review';
 
 CREATE TABLE IF NOT EXISTS ops_task_step (
   id            bigserial PRIMARY KEY,
@@ -283,6 +290,22 @@ CREATE TABLE IF NOT EXISTS ops_task_step (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uk_task_step_order ON ops_task_step (task_id, step_order);
 CREATE INDEX IF NOT EXISTS idx_task_step_task ON ops_task_step (task_id);
+
+-- Phase 2 T2-03：审批步骤（支持多级）
+CREATE TABLE IF NOT EXISTS ops_task_approval (
+  id            bigserial PRIMARY KEY,
+  task_id       bigint       NOT NULL REFERENCES ops_task (id) ON DELETE CASCADE,
+  step_order    smallint     NOT NULL,
+  approver_id   bigint REFERENCES sys_user (id),
+  role_hint     varchar(32),
+  status        varchar(16)  NOT NULL DEFAULT 'pending',
+  comment       varchar(500),
+  acted_by      bigint REFERENCES sys_user (id),
+  acted_at      timestamptz,
+  created_at    timestamptz  NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_task_approval_step ON ops_task_approval (task_id, step_order);
+CREATE INDEX IF NOT EXISTS idx_task_approval_task_status ON ops_task_approval (task_id, status);
 
 CREATE TABLE IF NOT EXISTS site_notification (
   id          bigserial PRIMARY KEY,

@@ -2,7 +2,16 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { DataSource, Repository } from 'typeorm';
 import { RequestUser } from '../auth/jwt.strategy';
 import { OpsTask } from './entities/ops-task.entity';
+import { TaskApprovalService } from './task-approval.service';
 import { businessDayBoundsUtc, TASK_BUSINESS_TIMEZONE, TaskService } from './task.service';
+
+const approvalDefaults = {
+  approverId: null,
+  reviewEnteredAt: null,
+  rejectReason: null,
+  approvalStep: 0,
+  approvalEscalated: false,
+};
 
 describe('TaskService', () => {
   const queryBuilder = {
@@ -31,6 +40,11 @@ describe('TaskService', () => {
     transaction: jest.fn(),
   };
 
+  const taskApprovalService = {
+    listApprovalsForTasks: jest.fn<(...args: unknown[]) => Promise<unknown[]>>(),
+    startReviewFlow: jest.fn(),
+  };
+
   let service: TaskService;
 
   beforeEach(() => {
@@ -45,9 +59,11 @@ describe('TaskService', () => {
     queryBuilder.addOrderBy.mockReturnValue(queryBuilder);
     queryBuilder.offset.mockReturnValue(queryBuilder);
     queryBuilder.limit.mockReturnValue(queryBuilder);
+    taskApprovalService.listApprovalsForTasks.mockResolvedValue([]);
     service = new TaskService(
       taskRepository as unknown as Repository<OpsTask>,
       dataSource as unknown as DataSource,
+      taskApprovalService as unknown as TaskApprovalService,
     );
   });
 
@@ -80,6 +96,7 @@ describe('TaskService', () => {
         diagnosisReportId: null,
         aiSessionId: null,
         remindSent: false,
+        ...approvalDefaults,
         createdAt: new Date(),
         updatedAt: new Date(),
         steps: [
@@ -214,6 +231,7 @@ describe('TaskService', () => {
         diagnosisReportId: null,
         aiSessionId: null,
         remindSent: false,
+        ...approvalDefaults,
         createdAt: new Date(),
         updatedAt: new Date(),
         steps: [],
