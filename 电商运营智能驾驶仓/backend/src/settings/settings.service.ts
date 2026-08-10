@@ -1,16 +1,27 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import {
   decryptCredential,
   encryptCredential,
 } from '../common/crypto/credential-crypto';
+import { parseBatchTexts } from '../content/content-batch.util';
+import { ContentItem } from '../content/entities/content-item.entity';
+import { DiagnosisReport } from '../platform/entities/diagnosis-report.entity';
+import { OptimizationPlan } from '../platform/entities/optimization-plan.entity';
+import { Product } from '../platform/entities/product.entity';
+import { AuditLog } from '../task/entities/audit-log.entity';
+import { OpsTask } from '../task/entities/ops-task.entity';
+import { SysUser } from '../users/entities/sys-user.entity';
 import {
   AI_CONFIG_ALLOWED_KEYS,
   AI_CONFIG_DEFS,
   AI_CONFIG_SECRET_KEYS,
 } from './ai-config.constants';
+import { redactAuditText } from './audit-redact.util';
+import { collectAuditSummaryIds } from './audit-summary-ids.util';
+import { ListAuditLogsQueryDto } from './dto/list-audit-logs.query.dto';
 import { UpsertAiConfigDto } from './dto/upsert-ai-config.dto';
 import { AiConfig } from './entities/ai-config.entity';
 
@@ -30,11 +41,50 @@ export interface AiConfigRuntime {
   timeoutSeconds: number;
 }
 
+export interface AuditLogSubjectRefs {
+  taskTitle: string | null;
+  contentPreview: string | null;
+  contentType: string | null;
+  productName: string | null;
+  reportProblem: string | null;
+  planTitle: string | null;
+}
+
+export interface AuditLogListItem {
+  id: number;
+  userId: number | null;
+  username: string | null;
+  displayName: string | null;
+  action: string;
+  module: string;
+  traceId: string | null;
+  inputSummary: string | null;
+  toolResultSummary: string | null;
+  outputSummary: string | null;
+  success: boolean;
+  createdAt: string;
+  subjects: AuditLogSubjectRefs;
+}
+
 @Injectable()
 export class SettingsService {
   constructor(
     @InjectRepository(AiConfig)
     private readonly aiConfigRepository: Repository<AiConfig>,
+    @InjectRepository(AuditLog)
+    private readonly auditLogRepository: Repository<AuditLog>,
+    @InjectRepository(SysUser)
+    private readonly userRepository: Repository<SysUser>,
+    @InjectRepository(OpsTask)
+    private readonly opsTaskRepository: Repository<OpsTask>,
+    @InjectRepository(ContentItem)
+    private readonly contentItemRepository: Repository<ContentItem>,
+    @InjectRepository(Product)
+    private readonly productRepository: Repository<Product>,
+    @InjectRepository(DiagnosisReport)
+    private readonly diagnosisReportRepository: Repository<DiagnosisReport>,
+    @InjectRepository(OptimizationPlan)
+    private readonly optimizationPlanRepository: Repository<OptimizationPlan>,
     private readonly configService: ConfigService,
   ) {}
 
@@ -87,6 +137,7 @@ export class SettingsService {
     const now = new Date();
     const existing = await this.aiConfigRepository.find();
     const byKey = new Map(existing.map((row) => [row.configKey, row]));
+    const changedKeys: string[] = [];
 
     for (const item of dto.items) {
       const key = item.configKey.trim();
@@ -113,9 +164,181 @@ export class SettingsService {
           }),
         );
       }
+      changedKeys.push(key);
     }
 
+    await this.auditLogRepository.save(
+      this.auditLogRepository.create({
+        userId: String(actorUserId),
+        action: 'ai_config.update',
+        module: 'settings',
+        traceId: null,
+        inputSummary: redactAuditText(`keys=${changedKeys.join(',')}`),
+        toolResultSummary: null,
+        outputSummary: 'success=true',
+        success: true,
+      }),
+    );
+
     return { success: true };
+  }
+
+  async listAuditLogs(
+    query: ListAuditLogsQueryDto,
+  ): Promise<{ list: AuditLogListItem[]; total: number }> {
+    const page = Math.max(1, query.page || 1);
+    const pageSize = Math.min(100, Math.max(1, query.pageSize || 20));
+
+    const qb = this.auditLogRepository.createQueryBuilder('a');
+
+    if (query.module?.trim()) {
+      qb.andWhere('a.module = :module', { module: query.module.trim() });
+    }
+    if (query.userId != null) {
+      qb.andWhere('a.user_id = :userId', { userId: String(query.userId) });
+    }
+    if (query.startAt) {
+      qb.andWhere('a.created_at >= :startAt', { startAt: new Date(query.startAt) });
+    }
+    if (query.endAt) {
+      qb.andWhere('a.created_at <= :endAt', { endAt: new Date(query.endAt) });
+    }
+
+    qb.orderBy('a.created_at', 'DESC').addOrderBy('a.id', 'DESC');
+    qb.skip((page - 1) * pageSize).take(pageSize);
+
+    const [rows, total] = await qb.getManyAndCount();
+    const userIds = [
+      ...new Set(rows.map((row) => row.userId).filter((id): id is string => Boolean(id))),
+    ];
+    const users =
+      userIds.length === 0
+        ? []
+        : await this.userRepository.find({ where: { id: In(userIds) } });
+    const userById = new Map(users.map((user) => [user.id, user]));
+
+    const idBuckets = collectAuditSummaryIds(rows);
+    const contents =
+      idBuckets.contentIds.size === 0
+        ? ([] as ContentItem[])
+        : await this.contentItemRepository.find({
+            where: { id: In([...idBuckets.contentIds]) },
+            select: ['id', 'contentType', 'contentText', 'productId'],
+          });
+    for (const item of contents) {
+      if (item.productId) idBuckets.productIds.add(item.productId);
+    }
+
+    const [tasks, products, reports, plans] = await Promise.all([
+      idBuckets.taskIds.size === 0
+        ? Promise.resolve([] as OpsTask[])
+        : this.opsTaskRepository.find({
+            where: { id: In([...idBuckets.taskIds]) },
+            select: ['id', 'title'],
+          }),
+      idBuckets.productIds.size === 0
+        ? Promise.resolve([] as Product[])
+        : this.productRepository.find({
+            where: { id: In([...idBuckets.productIds]) },
+            select: ['id', 'productName'],
+          }),
+      idBuckets.reportIds.size === 0
+        ? Promise.resolve([] as DiagnosisReport[])
+        : this.diagnosisReportRepository.find({
+            where: { id: In([...idBuckets.reportIds]) },
+            select: ['id', 'problem'],
+          }),
+      idBuckets.planIds.size === 0
+        ? Promise.resolve([] as OptimizationPlan[])
+        : this.optimizationPlanRepository.find({
+            where: { id: In([...idBuckets.planIds]) },
+            select: ['id', 'planTitle'],
+          }),
+    ]);
+
+    const taskTitleById = new Map(tasks.map((item) => [item.id, item.title]));
+    const contentById = new Map(contents.map((item) => [item.id, item]));
+    const productNameById = new Map(products.map((item) => [item.id, item.productName]));
+    const reportProblemById = new Map(reports.map((item) => [item.id, item.problem]));
+    const planTitleById = new Map(plans.map((item) => [item.id, item.planTitle]));
+
+    return {
+      total,
+      list: rows.map((row) => {
+        const user = row.userId ? userById.get(row.userId) : undefined;
+        const fields = {
+          ...this.parseAuditSummaryFields(row.inputSummary),
+          ...this.parseAuditSummaryFields(row.outputSummary),
+        };
+        const content =
+          row.action.startsWith('content.') && fields.id
+            ? contentById.get(fields.id)
+            : undefined;
+        const productId = fields.productId || content?.productId;
+        const subjects: AuditLogSubjectRefs = {
+          taskTitle: fields.taskId ? taskTitleById.get(fields.taskId) ?? null : null,
+          contentPreview: content
+            ? this.contentPreviewLabel(content.contentText)
+            : null,
+          contentType: content?.contentType ?? fields.contentType ?? null,
+          productName: productId ? productNameById.get(productId) ?? null : null,
+          reportProblem:
+            fields.reportId || fields.reuseOf
+              ? reportProblemById.get(fields.reportId || fields.reuseOf) ?? null
+              : null,
+          planTitle: fields.planId ? planTitleById.get(fields.planId) ?? null : null,
+        };
+        return {
+          id: Number(row.id),
+          userId: row.userId == null ? null : Number(row.userId),
+          username: user?.username ?? null,
+          displayName: user?.displayName ?? null,
+          action: row.action,
+          module: row.module,
+          traceId: row.traceId,
+          inputSummary: redactAuditText(row.inputSummary),
+          toolResultSummary: redactAuditText(row.toolResultSummary),
+          outputSummary: redactAuditText(row.outputSummary),
+          success: row.success,
+          createdAt: row.createdAt.toISOString(),
+          subjects,
+        };
+      }),
+    };
+  }
+
+  private parseAuditSummaryFields(
+    text: string | null | undefined,
+  ): Record<string, string> {
+    if (!text?.trim()) return {};
+    const trimmed = text.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+        const out: Record<string, string> = {};
+        for (const [key, value] of Object.entries(parsed)) {
+          if (value == null) continue;
+          out[key] = String(value);
+        }
+        return out;
+      } catch {
+        return {};
+      }
+    }
+    const out: Record<string, string> = {};
+    for (const part of trimmed.split(';')) {
+      const index = part.indexOf('=');
+      if (index <= 0) continue;
+      out[part.slice(0, index).trim()] = part.slice(index + 1).trim();
+    }
+    return out;
+  }
+
+  private contentPreviewLabel(contentText: string): string {
+    const texts = parseBatchTexts(contentText);
+    const first = (texts[0] || contentText || '').replace(/\s+/g, ' ').trim();
+    if (!first) return '（空内容）';
+    return first.length > 36 ? `${first.slice(0, 36)}…` : first;
   }
 
   private async ensureDefaults(): Promise<void> {
@@ -200,7 +423,6 @@ export class SettingsService {
 
     if (key === 'llm.api_key') {
       if (!trimmed) {
-        // 留空：沿用已存密钥
         if (existing?.configValue) {
           return existing.configValue;
         }
@@ -219,7 +441,6 @@ export class SettingsService {
       const credentialsKey = this.configService.getOrThrow<string>('CREDENTIALS_KEY');
       return decryptCredential(stored, credentialsKey);
     } catch {
-      // 兼容历史明文或损坏密文：按明文返回（密钥类勿写入日志）
       return stored;
     }
   }

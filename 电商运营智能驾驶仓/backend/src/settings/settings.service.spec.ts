@@ -3,6 +3,13 @@ import { ConfigService } from '@nestjs/config';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Repository } from 'typeorm';
 import { decryptCredential } from '../common/crypto/credential-crypto';
+import { ContentItem } from '../content/entities/content-item.entity';
+import { DiagnosisReport } from '../platform/entities/diagnosis-report.entity';
+import { OptimizationPlan } from '../platform/entities/optimization-plan.entity';
+import { Product } from '../platform/entities/product.entity';
+import { AuditLog } from '../task/entities/audit-log.entity';
+import { OpsTask } from '../task/entities/ops-task.entity';
+import { SysUser } from '../users/entities/sys-user.entity';
 import { AiConfig } from './entities/ai-config.entity';
 import { SettingsService } from './settings.service';
 
@@ -28,6 +35,36 @@ describe('SettingsService', () => {
     }),
   };
 
+  const auditLogRepository = {
+    create: jest.fn((value: Partial<AuditLog>) => value as AuditLog),
+    save: jest.fn(async (value: AuditLog) => value),
+    createQueryBuilder: jest.fn(),
+  };
+
+  const userRepository = {
+    find: jest.fn(async () => [] as SysUser[]),
+  };
+
+  const opsTaskRepository = {
+    find: jest.fn(async () => [] as OpsTask[]),
+  };
+
+  const contentItemRepository = {
+    find: jest.fn(async () => [] as ContentItem[]),
+  };
+
+  const productRepository = {
+    find: jest.fn(async () => [] as Product[]),
+  };
+
+  const diagnosisReportRepository = {
+    find: jest.fn(async () => [] as DiagnosisReport[]),
+  };
+
+  const optimizationPlanRepository = {
+    find: jest.fn(async () => [] as OptimizationPlan[]),
+  };
+
   const configService = {
     getOrThrow: jest.fn().mockReturnValue(KEY),
   };
@@ -39,6 +76,13 @@ describe('SettingsService', () => {
     store.length = 0;
     service = new SettingsService(
       aiConfigRepository as unknown as Repository<AiConfig>,
+      auditLogRepository as unknown as Repository<AuditLog>,
+      userRepository as unknown as Repository<SysUser>,
+      opsTaskRepository as unknown as Repository<OpsTask>,
+      contentItemRepository as unknown as Repository<ContentItem>,
+      productRepository as unknown as Repository<Product>,
+      diagnosisReportRepository as unknown as Repository<DiagnosisReport>,
+      optimizationPlanRepository as unknown as Repository<OptimizationPlan>,
       configService as unknown as ConfigService,
     );
   });
@@ -63,6 +107,7 @@ describe('SettingsService', () => {
     const runtime = await service.getAiRuntime();
     expect(runtime.apiKey).toBe('sk-secret-abcdef');
     expect(runtime.model).toBe('deepseek-chat');
+    expect(auditLogRepository.save).toHaveBeenCalled();
   });
 
   it('keeps encrypted api key when update omits new key', async () => {
@@ -95,5 +140,53 @@ describe('SettingsService', () => {
         1,
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('lists audit logs with redacted summaries and subject names', async () => {
+    const qb = {
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      addOrderBy: jest.fn().mockReturnThis(),
+      skip: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(),
+      getManyAndCount: jest.fn(async () => [
+        [
+          {
+            id: '9',
+            userId: '1',
+            action: 'approve_task',
+            module: 'task',
+            traceId: null,
+            inputSummary: 'taskId=16;api_key=sk-leak-should-hide',
+            toolResultSummary: null,
+            outputSummary: 'taskId=16;status=done',
+            success: true,
+            createdAt: new Date('2026-08-10T08:00:00.000Z'),
+          } as AuditLog,
+        ],
+        1,
+      ]),
+    };
+    auditLogRepository.createQueryBuilder.mockReturnValue(qb);
+    userRepository.find.mockResolvedValue([
+      {
+        id: '1',
+        username: 'admin',
+        displayName: '管理员',
+      } as SysUser,
+    ]);
+    opsTaskRepository.find.mockResolvedValue([
+      {
+        id: '16',
+        title: '优化商品主图文案',
+      } as OpsTask,
+    ]);
+
+    const result = await service.listAuditLogs({ page: 1, pageSize: 20 });
+    expect(result.total).toBe(1);
+    expect(result.list[0].username).toBe('admin');
+    expect(result.list[0].inputSummary).not.toContain('sk-leak-should-hide');
+    expect(result.list[0].inputSummary).toContain('****');
+    expect(result.list[0].subjects.taskTitle).toBe('优化商品主图文案');
   });
 });

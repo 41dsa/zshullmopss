@@ -266,6 +266,106 @@ export async function saveAiConfig(values: {
   })
 }
 
+export interface AuditLogSubjects {
+  taskTitle: string | null
+  contentPreview: string | null
+  contentType: string | null
+  productName: string | null
+  reportProblem: string | null
+  planTitle: string | null
+}
+
+export interface AuditLogItem {
+  id: number
+  userId: number | null
+  username: string | null
+  displayName: string | null
+  action: string
+  module: string
+  traceId: string | null
+  inputSummary: string | null
+  toolResultSummary: string | null
+  outputSummary: string | null
+  success: boolean
+  createdAt: string
+  subjects?: AuditLogSubjects
+}
+
+export async function fetchAuditLogs(params?: {
+  module?: string
+  userId?: number
+  startAt?: string
+  endAt?: string
+  page?: number
+  pageSize?: number
+}): Promise<{ list: AuditLogItem[]; total: number }> {
+  const page = params?.page ?? 1
+  const pageSize = params?.pageSize ?? 20
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      total: 2,
+      list: [
+        {
+          id: 1,
+          userId: 1,
+          username: 'admin',
+          displayName: '管理员',
+          action: 'ai_config.update',
+          module: 'settings',
+          traceId: null,
+          inputSummary: 'keys=llm.model,llm.temperature',
+          toolResultSummary: null,
+          outputSummary: 'success=true',
+          success: true,
+          createdAt: new Date().toISOString(),
+          subjects: {
+            taskTitle: null,
+            contentPreview: null,
+            contentType: null,
+            productName: null,
+            reportProblem: null,
+            planTitle: null,
+          },
+        },
+        {
+          id: 2,
+          userId: 2,
+          username: 'liujie',
+          displayName: '刘洁',
+          action: 'product.diagnose.create',
+          module: 'product',
+          traceId: null,
+          inputSummary: 'productId=1',
+          toolResultSummary: null,
+          outputSummary: 'priority=high;reportId=3',
+          success: true,
+          createdAt: new Date(Date.now() - 3600_000).toISOString(),
+          subjects: {
+            taskTitle: null,
+            contentPreview: null,
+            contentType: null,
+            productName: '示例商品 A',
+            reportProblem: '转化率偏低',
+            planTitle: null,
+          },
+        },
+      ],
+    }
+  }
+  const search = new URLSearchParams({
+    page: String(page),
+    pageSize: String(pageSize),
+  })
+  if (params?.module?.trim()) search.set('module', params.module.trim())
+  if (params?.userId != null) search.set('userId', String(params.userId))
+  if (params?.startAt) search.set('startAt', params.startAt)
+  if (params?.endAt) search.set('endAt', params.endAt)
+  return request<{ list: AuditLogItem[]; total: number }>(
+    `/api/v1/settings/audit-logs?${search.toString()}`,
+  )
+}
+
 export interface PlatformSyncJobView {
   jobId: number
   status: string

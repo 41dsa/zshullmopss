@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/auth/AuthContext'
 import {
   fetchAiConfig,
+  fetchAuditLogs,
   fetchPlatformConnection,
   fetchPlatformSyncJob,
   fetchUsers,
@@ -10,11 +11,18 @@ import {
   savePlatformConnection,
   triggerPlatformSync,
   updateUserRoles,
+  type AuditLogItem,
   type MemberUser,
   type PlatformConnectionView,
   type PlatformSyncJobView,
 } from '@/lib/api'
 import type { RoleCode } from '@/types'
+import {
+  AUDIT_MODULE_FILTER_OPTIONS,
+  auditActionLabel,
+  auditModuleLabel,
+  auditSummaryLabel,
+} from '@/lib/audit-labels'
 
 function formatSyncTime(iso: string | null): string {
   if (!iso) return '尚未同步'
@@ -30,13 +38,6 @@ const ALL_ROLES: { code: RoleCode; label: string }[] = [
   { code: 'ops_lead', label: '运营主管' },
   { code: 'boss', label: '老板' },
   { code: 'admin', label: '管理员' },
-]
-
-const auditLogs = [
-  { id: 1, time: '2026-08-09 23:40', actor: 'admin', action: 'platform.sync', detail: '触发全量同步，写入模拟经营数据' },
-  { id: 2, time: '2026-08-09 22:15', actor: 'liujie', action: 'diagnosis.create', detail: '商品 DY-2847 诊断成功，priority=high' },
-  { id: 3, time: '2026-08-09 21:02', actor: 'liujie', action: 'assistant.message', detail: '场景 analyze_sales，traceId=tr_8f2a' },
-  { id: 4, time: '2026-08-09 20:30', actor: 'operator1', action: 'task.update_step', detail: '任务 #12 步骤「修改标题」完成' },
 ]
 
 function parseSettingsTab(raw: string | null): SettingsTab {
@@ -89,6 +90,14 @@ export default function Settings() {
   const [editingUserId, setEditingUserId] = useState<number | null>(null)
   const [draftRoles, setDraftRoles] = useState<RoleCode[]>([])
   const [savingRoles, setSavingRoles] = useState(false)
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([])
+  const [auditTotal, setAuditTotal] = useState(0)
+  const [auditModule, setAuditModule] = useState('')
+  const [auditModuleApplied, setAuditModuleApplied] = useState('')
+  const [auditPage, setAuditPage] = useState(1)
+  const [auditLoading, setAuditLoading] = useState(false)
+  const [auditError, setAuditError] = useState('')
+  const auditPageSize = 20
 
   const connectionStatus = connection?.connectionStatus === 'connected' ? 'connected' : 'disconnected'
 
@@ -196,6 +205,33 @@ export default function Settings() {
       cancelled = true
     }
   }, [isAdmin, tab])
+
+  useEffect(() => {
+    if (!isAdmin || tab !== 'audit') return
+    let cancelled = false
+    async function loadAuditLogs() {
+      setAuditLoading(true)
+      setAuditError('')
+      try {
+        const result = await fetchAuditLogs({
+          page: auditPage,
+          pageSize: auditPageSize,
+          module: auditModuleApplied || undefined,
+        })
+        if (cancelled) return
+        setAuditLogs(result.list)
+        setAuditTotal(result.total)
+      } catch (error) {
+        if (!cancelled) setAuditError(error instanceof Error ? error.message : '加载审计日志失败')
+      } finally {
+        if (!cancelled) setAuditLoading(false)
+      }
+    }
+    void loadAuditLogs()
+    return () => {
+      cancelled = true
+    }
+  }, [isAdmin, tab, auditPage, auditModuleApplied])
 
   const openRoleEditor = (member: MemberUser) => {
     setEditingUserId(member.id)
@@ -781,26 +817,143 @@ export default function Settings() {
       ) : null}
 
       {isAdmin && tab === 'audit' ? (
-        <div className="bg-white border border-[#e5e7eb] rounded-xl overflow-hidden">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b border-[#e5e7eb] bg-[#fafafa]">
-                {['时间', '操作者', '动作', '摘要'].map((header) => (
-                  <th key={header} className="text-left text-[11px] font-semibold text-[#6b7280] px-4 py-3">{header}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {auditLogs.map((log) => (
-                <tr key={log.id} className="border-b border-[#f3f4f6]">
-                  <td className="px-4 py-3 text-[12px] font-mono text-[#374151] whitespace-nowrap">{log.time}</td>
-                  <td className="px-4 py-3 text-[12px] text-[#0f1117]">{log.actor}</td>
-                  <td className="px-4 py-3 text-[12px] font-mono text-[#7c3aed]">{log.action}</td>
-                  <td className="px-4 py-3 text-[12px] text-[#6b7280]">{log.detail}</td>
+        <div className="space-y-3">
+          {auditError ? (
+            <div className="text-[12px] text-[#dc2626] bg-[#fff1f2] border border-[#fecdd3] rounded-lg px-3 py-2">
+              {auditError}
+            </div>
+          ) : null}
+          <div className="bg-white border border-[#e5e7eb] rounded-xl overflow-hidden">
+            <div className="px-5 pt-5 pb-4 border-b border-[#e5e7eb] space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-[14px] font-semibold text-[#0f1117]">审计日志</h2>
+                  <p className="text-[11px] text-[#9ca3af] mt-0.5">
+                    查询操作与 AI 调用摘要（GET /settings/audit-logs）；展示时脱敏密钥类字段
+                  </p>
+                </div>
+                <span className="text-[11px] text-[#6b7280]">共 {auditTotal} 条</span>
+              </div>
+              <form
+                className="flex flex-wrap gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  setAuditPage(1)
+                  setAuditModuleApplied(auditModule.trim())
+                }}
+              >
+                <select
+                  value={auditModule}
+                  onChange={(event) => setAuditModule(event.target.value)}
+                  className="text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                >
+                  {AUDIT_MODULE_FILTER_OPTIONS.map((option) => (
+                    <option key={option.value || 'all'} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  className="px-3 py-2 text-[12px] font-medium bg-[#2563eb] text-white rounded-lg hover:bg-[#1d4ed8]"
+                >
+                  筛选
+                </button>
+                {auditModuleApplied ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuditModule('')
+                      setAuditModuleApplied('')
+                      setAuditPage(1)
+                    }}
+                    className="px-3 py-2 text-[12px] font-medium border border-[#e5e7eb] rounded-lg hover:bg-[#f8f9fa]"
+                  >
+                    清空
+                  </button>
+                ) : null}
+              </form>
+            </div>
+            <table className="w-full">
+              <thead>
+                <tr className="border-b border-[#e5e7eb] bg-[#fafafa]">
+                  {['时间', '操作者', '模块', '动作', '结果', '摘要'].map((header) => (
+                    <th key={header} className="text-left text-[11px] font-semibold text-[#6b7280] px-4 py-3">
+                      {header}
+                    </th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {auditLoading ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-6 text-[12px] text-[#6b7280] text-center">
+                      加载审计日志...
+                    </td>
+                  </tr>
+                ) : null}
+                {!auditLoading && auditLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-6 text-[12px] text-[#6b7280] text-center">
+                      暂无审计记录（可先跑诊断/助手/保存 AI 配置产生日志）
+                    </td>
+                  </tr>
+                ) : null}
+                {auditLogs.map((log) => {
+                  const moduleText = auditModuleLabel(log.module)
+                  const actionText = auditActionLabel(log.action)
+                  const summaryText = auditSummaryLabel(log)
+                  return (
+                    <tr key={log.id} className="border-b border-[#f3f4f6] align-top">
+                      <td className="px-4 py-3 text-[12px] font-mono text-[#374151] whitespace-nowrap">
+                        {formatSyncTime(log.createdAt)}
+                      </td>
+                      <td className="px-4 py-3 text-[12px] text-[#0f1117]">
+                        {log.displayName || log.username || (log.userId != null ? `#${log.userId}` : '—')}
+                      </td>
+                      <td className="px-4 py-3 text-[12px] text-[#374151]">{moduleText}</td>
+                      <td className="px-4 py-3 text-[12px] text-[#0f1117]">{actionText}</td>
+                      <td className="px-4 py-3 text-[12px]">
+                        <span className={log.success ? 'text-[#16a34a]' : 'text-[#dc2626]'}>
+                          {log.success ? '成功' : '失败'}
+                        </span>
+                      </td>
+                      <td
+                        className="px-4 py-3 text-[12px] text-[#6b7280] max-w-[420px] break-words"
+                        title={summaryText}
+                      >
+                        {summaryText}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+            <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#f3f4f6]">
+              <div className="text-[11px] text-[#9ca3af]">深链 /settings?tab=audit；仅 admin</div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={auditLoading || auditPage <= 1}
+                  onClick={() => setAuditPage((current) => Math.max(1, current - 1))}
+                  className="px-3 py-1.5 text-[11px] border border-[#e5e7eb] rounded-lg disabled:opacity-40"
+                >
+                  上一页
+                </button>
+                <span className="text-[11px] text-[#6b7280] self-center">
+                  第 {auditPage} / {Math.max(1, Math.ceil(auditTotal / auditPageSize))} 页
+                </span>
+                <button
+                  type="button"
+                  disabled={auditLoading || auditPage * auditPageSize >= auditTotal}
+                  onClick={() => setAuditPage((current) => current + 1)}
+                  className="px-3 py-1.5 text-[11px] border border-[#e5e7eb] rounded-lg disabled:opacity-40"
+                >
+                  下一页
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       ) : null}
     </div>
