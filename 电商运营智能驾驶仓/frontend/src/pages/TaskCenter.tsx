@@ -1,47 +1,43 @@
-import { useEffect, useState } from 'react'
+import { FormEvent, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { fetchTodayTasks, USE_MOCK, type OpsTaskView } from '@/lib/api'
+import {
+  createTask,
+  fetchTaskStats,
+  fetchTasks,
+  fetchUsers,
+  getStoredUser,
+  USE_MOCK,
+  type MemberUser,
+  type OpsTaskView,
+  type TaskStatsView,
+} from '@/lib/api'
 
-type Status = 'todo' | 'inprogress' | 'review' | 'done'
+type BoardStatus = 'todo' | 'inprogress' | 'review' | 'done'
+type ApiStatus = 'todo' | 'in_progress' | 'pending_review' | 'done' | ''
 
-interface Task {
+interface BoardTask {
   id: number
   title: string
   desc: string
   priority: '高' | '中' | '低'
   assignee: string
   dueDate: string
-  status: Status
+  status: BoardStatus
   aiGenerated: boolean
   tags: string[]
+  source: string
 }
 
-const initialTasks: Task[] = [
-  { id: 1, title: '更新无线耳机 Pro 定价', desc: '根据 AI 竞品分析降至 ¥189，需运营主管审批。', priority: '高', assignee: '刘', dueDate: '今天', status: 'review', aiGenerated: true, tags: ['定价', '抖音'] },
-  { id: 2, title: '补货便携充电宝 — 300 件', desc: '向供应商深圳 PowerTech 下采购单。紧急：距缺货约 7.1 天。', priority: '高', assignee: '王', dueDate: '今天', status: 'inprogress', aiGenerated: true, tags: ['库存'] },
-  { id: 3, title: '审核 Q3 闪购活动方案', desc: 'AI 已起草 6 套活动概念，请筛选 2 套执行。', priority: '中', assignee: '刘', dueDate: '8月12日', status: 'todo', aiGenerated: false, tags: ['活动', '全平台'] },
-  { id: 4, title: '审核 12 条 AI 生成商品文案', desc: '内容中心已为 12 个 SKU 生成标题与详情，待审核。', priority: '高', assignee: '张', dueDate: '今天', status: 'todo', aiGenerated: true, tags: ['内容'] },
-  { id: 5, title: '护肤套装 — 更新场景主图', desc: '上传新摄影素材，替换小红书白底图。', priority: '中', assignee: '张', dueDate: '8月13日', status: 'inprogress', aiGenerated: false, tags: ['内容', '小红书'] },
-  { id: 6, title: '月度 GMV 报告 — 董事会汇报', desc: '汇总 7 月 GMV、毛利与 AI 助手 ROI，供管理层审阅。', priority: '中', assignee: '刘', dueDate: '8月15日', status: 'done', aiGenerated: false, tags: ['报告'] },
-  { id: 7, title: '配置拼多多 API 同步设置', desc: '平台团队要求更新库存同步 Webhook 地址。', priority: '低', assignee: '王', dueDate: '8月14日', status: 'done', aiGenerated: false, tags: ['平台', '拼多多'] },
-]
-
-const columns: { id: Status; label: string; color: string }[] = [
-  { id: 'todo', label: '待处理', color: '#6b7280' },
-  { id: 'inprogress', label: '进行中', color: '#2563eb' },
-  { id: 'review', label: '待审核', color: '#f59e0b' },
-  { id: 'done', label: '已完成', color: '#059669' },
+const columns: { id: BoardStatus; label: string; color: string; apiStatus: ApiStatus }[] = [
+  { id: 'todo', label: '待处理', color: '#6b7280', apiStatus: 'todo' },
+  { id: 'inprogress', label: '进行中', color: '#2563eb', apiStatus: 'in_progress' },
+  { id: 'review', label: '待审核', color: '#f59e0b', apiStatus: 'pending_review' },
+  { id: 'done', label: '已完成', color: '#059669', apiStatus: 'done' },
 ]
 
 const priorityColors = { '高': '#dc2626', '中': '#f59e0b', '低': '#6b7280' }
 
-const avatarColors: Record<string, string> = {
-  '刘': 'from-[#2563eb] to-[#7c3aed]',
-  '王': 'from-[#059669] to-[#2563eb]',
-  '张': 'from-[#f59e0b] to-[#dc2626]',
-}
-
-function mapApiStatus(status: string): Status {
+function mapApiStatus(status: string): BoardStatus {
   if (status === 'in_progress') return 'inprogress'
   if (status === 'pending_review') return 'review'
   if (status === 'done') return 'done'
@@ -54,51 +50,104 @@ function mapApiPriority(priority: string): '高' | '中' | '低' {
   return '中'
 }
 
-function mapApiTask(task: OpsTaskView): Task {
+function mapApiTask(task: OpsTaskView, usersById: Map<number, MemberUser>): BoardTask {
+  const user = task.assigneeId == null ? null : usersById.get(task.assigneeId)
+  const assigneeLabel = user?.displayName?.slice(0, 1) || (task.assigneeId == null ? '—' : String(task.assigneeId))
   return {
     id: task.id,
     title: task.title,
     desc: task.description ?? '',
     priority: mapApiPriority(task.priority),
-    assignee: task.assigneeId == null ? '—' : String(task.assigneeId),
+    assignee: assigneeLabel,
     dueDate: task.dueAt ? new Date(task.dueAt).toLocaleString('zh-CN') : '未设截止',
     status: mapApiStatus(task.status),
     aiGenerated: task.source !== 'manual',
     tags: [task.source],
+    source: task.source,
   }
 }
+
+const emptyStats: TaskStatsView = { todo: 0, inProgress: 0, pendingReview: 0, done: 0 }
 
 export default function TaskCenter() {
   const [searchParams] = useSearchParams()
   const focusTaskId = Number(searchParams.get('taskId') || 0) || null
-  const [tasks, setTasks] = useState<Task[]>(USE_MOCK ? initialTasks : [])
+  const me = getStoredUser()
+  const canTeamScope = Boolean(me?.roleCodes.includes('ops_lead') || me?.roleCodes.includes('admin'))
+
+  const [tasks, setTasks] = useState<BoardTask[]>([])
+  const [stats, setStats] = useState<TaskStatsView>(emptyStats)
+  const [users, setUsers] = useState<MemberUser[]>([])
+  const [statusFilter, setStatusFilter] = useState<ApiStatus>('')
+  const [sourceFilter, setSourceFilter] = useState('')
   const [dragId, setDragId] = useState<number | null>(null)
-  const [loading, setLoading] = useState(!USE_MOCK)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [showCreate, setShowCreate] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [createError, setCreateError] = useState('')
+  const [form, setForm] = useState({
+    title: '',
+    description: '',
+    priority: 'medium' as 'high' | 'medium' | 'low',
+    assigneeId: '',
+    dueAt: '',
+    stepsText: '确认需求\n执行并反馈',
+  })
+
+  async function reload() {
+    setLoading(true)
+    setError('')
+    try {
+      const scope = canTeamScope ? 'team' : 'self'
+      const [listResult, statsResult] = await Promise.all([
+        fetchTasks({
+          status: statusFilter || undefined,
+          source: sourceFilter || undefined,
+          page: 1,
+          pageSize: 100,
+        }),
+        fetchTaskStats(scope),
+      ])
+
+      // 成员列表仅主管/管理员可查；运营失败时不影响任务本身
+      let memberList: MemberUser[] = []
+      if (canTeamScope) {
+        try {
+          const usersResult = await fetchUsers({ page: 1, pageSize: 50 })
+          memberList = usersResult.list
+        } catch {
+          memberList = []
+        }
+      } else if (me) {
+        memberList = [
+          {
+            id: me.id,
+            username: me.username,
+            displayName: me.displayName,
+            status: 1,
+            roleCodes: me.roleCodes,
+          },
+        ]
+      }
+
+      setUsers(memberList)
+      const map = new Map(memberList.map((user) => [user.id, user]))
+      setTasks(listResult.list.map((task) => mapApiTask(task, map)))
+      setStats(statsResult)
+    } catch (err) {
+      setTasks([])
+      setStats(emptyStats)
+      setError(err instanceof Error ? err.message : '加载任务失败')
+    } finally {
+      setLoading(false)
+    }
+  }
 
   useEffect(() => {
-    if (USE_MOCK) return
-    let cancelled = false
-    async function load() {
-      setLoading(true)
-      setError('')
-      try {
-        const result = await fetchTodayTasks()
-        if (!cancelled) setTasks(result.list.map(mapApiTask))
-      } catch (err) {
-        if (!cancelled) {
-          setTasks([])
-          setError(err instanceof Error ? err.message : '加载任务失败')
-        }
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    }
-    void load()
-    return () => {
-      cancelled = true
-    }
-  }, [])
+    void reload()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statusFilter, sourceFilter])
 
   useEffect(() => {
     if (!focusTaskId) return
@@ -106,72 +155,146 @@ export default function TaskCenter() {
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }, [focusTaskId, tasks])
 
-  const moveTask = (id: number, status: Status) => {
-    setTasks(prev => prev.map(t => t.id === id ? { ...t, status } : t))
+  const moveTask = (id: number, status: BoardStatus) => {
+    setTasks((prev) => prev.map((task) => (task.id === id ? { ...task, status } : task)))
     setDragId(null)
   }
 
-  const columnTasks = (status: Status) => tasks.filter(t => t.status === status)
+  const columnTasks = (status: BoardStatus) => tasks.filter((task) => task.status === status)
+
+  async function onCreate(event: FormEvent) {
+    event.preventDefault()
+    setCreating(true)
+    setCreateError('')
+    try {
+      const steps = form.stepsText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+      if (!form.title.trim()) throw new Error('请填写任务标题')
+      if (steps.length === 0) throw new Error('请至少填写一个步骤')
+      await createTask({
+        title: form.title.trim(),
+        description: form.description.trim() || undefined,
+        priority: form.priority,
+        assigneeId: form.assigneeId ? Number(form.assigneeId) : undefined,
+        dueAt: form.dueAt ? new Date(form.dueAt).toISOString() : undefined,
+        steps,
+      })
+      setShowCreate(false)
+      setForm({
+        title: '',
+        description: '',
+        priority: 'medium',
+        assigneeId: '',
+        dueAt: '',
+        stepsText: '确认需求\n执行并反馈',
+      })
+      await reload()
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : '创建失败')
+    } finally {
+      setCreating(false)
+    }
+  }
 
   return (
     <div className="space-y-4 max-w-[1400px]">
-      {/* Header bar */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-3 flex-wrap">
           <div className="text-[13px] text-[#6b7280]">
-            已完成 <span className="font-semibold text-[#0f1117]">{tasks.filter(t => t.status === 'done').length}</span>/{tasks.length} 项任务
+            已完成 <span className="font-semibold text-[#0f1117]">{stats.done}</span>
+            /{stats.todo + stats.inProgress + stats.pendingReview + stats.done} 项（统计）
           </div>
           <div className="flex items-center gap-1.5 text-[11px] text-[#7c3aed] bg-[#f5f3ff] px-2.5 py-1 rounded-full">
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M5 1l.9 1.8L8.5 3.5 6.9 5l.4 2.5L5 6.5 2.7 7.5 3.1 5 1.5 3.5l2.6-.7L5 1z" fill="#7c3aed"/></svg>
-            {tasks.filter(t => t.aiGenerated).length} 个 AI 生成任务
+            AI 来源 {tasks.filter((task) => task.aiGenerated).length} 个
           </div>
           {!USE_MOCK ? (
-            <span className="text-[11px] text-[#9ca3af]">当前为今日任务数据（与首页同源）</span>
+            <span className="text-[11px] text-[#9ca3af]">数据来自 /api/v1/tasks</span>
           ) : null}
         </div>
         <div className="flex items-center gap-2">
-          <button className="flex items-center gap-1.5 text-[12px] font-medium text-[#7c3aed] px-3 py-1.5 border border-[#7c3aed]/30 bg-[#f5f3ff] rounded-md hover:bg-[#ede9fe] transition-colors">
-            <svg width="11" height="11" viewBox="0 0 11 11" fill="none"><path d="M5.5 1l.8 1.8L9 3.5 7.4 5l.4 2L5.5 6.2 3.2 7 3.6 5 2 3.5l2.7-.7L5.5 1z" fill="#7c3aed"/></svg>
-            AI 生成任务
-          </button>
-          <button className="flex items-center gap-1.5 text-[12px] font-medium text-[#374151] px-3 py-1.5 border border-[#e5e7eb] bg-white rounded-md hover:bg-[#f4f5f7] transition-colors">
+          <button
+            type="button"
+            onClick={() => setShowCreate(true)}
+            className="flex items-center gap-1.5 text-[12px] font-medium text-[#374151] px-3 py-1.5 border border-[#e5e7eb] bg-white rounded-md hover:bg-[#f4f5f7] transition-colors"
+          >
             + 新建任务
           </button>
         </div>
       </div>
 
-      {loading ? (
-        <div className="text-[12px] text-[#9ca3af] py-8 text-center">加载任务…</div>
-      ) : null}
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="text-[11px] text-[#9ca3af]">状态</span>
+        <button
+          type="button"
+          onClick={() => setStatusFilter('')}
+          className={`text-[11px] px-2.5 py-1 rounded-md border ${statusFilter === '' ? 'bg-[#eff6ff] text-[#2563eb] border-[#bfdbfe]' : 'bg-white text-[#6b7280] border-[#e5e7eb]'}`}
+        >
+          全部
+        </button>
+        {columns.map((col) => (
+          <button
+            key={col.id}
+            type="button"
+            onClick={() => setStatusFilter(col.apiStatus)}
+            className={`text-[11px] px-2.5 py-1 rounded-md border ${statusFilter === col.apiStatus ? 'bg-[#eff6ff] text-[#2563eb] border-[#bfdbfe]' : 'bg-white text-[#6b7280] border-[#e5e7eb]'}`}
+          >
+            {col.label}
+            {' · '}
+            {col.apiStatus === 'todo'
+              ? stats.todo
+              : col.apiStatus === 'in_progress'
+                ? stats.inProgress
+                : col.apiStatus === 'pending_review'
+                  ? stats.pendingReview
+                  : stats.done}
+          </button>
+        ))}
+        <span className="text-[11px] text-[#9ca3af] ml-2">来源</span>
+        {[
+          { value: '', label: '全部' },
+          { value: 'manual', label: '人工' },
+          { value: 'ai_suggestion', label: 'AI建议' },
+          { value: 'ai_auto', label: 'AI自动' },
+        ].map((item) => (
+          <button
+            key={item.value || 'all-source'}
+            type="button"
+            onClick={() => setSourceFilter(item.value)}
+            className={`text-[11px] px-2.5 py-1 rounded-md border ${sourceFilter === item.value ? 'bg-[#f5f3ff] text-[#7c3aed] border-[#ddd6fe]' : 'bg-white text-[#6b7280] border-[#e5e7eb]'}`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {loading ? <div className="text-[12px] text-[#9ca3af] py-8 text-center">加载任务…</div> : null}
       {error ? (
         <div className="text-[12px] text-[#dc2626] bg-[#fff1f2] border border-[#fecaca] rounded-lg px-3 py-2">{error}</div>
       ) : null}
 
-      {/* Kanban */}
       <div className="grid grid-cols-4 gap-3">
-        {columns.map(col => {
+        {columns.map((col) => {
           const colTasks = columnTasks(col.id)
           return (
             <div
               key={col.id}
-              onDragOver={e => e.preventDefault()}
+              onDragOver={(event) => event.preventDefault()}
               onDrop={() => dragId !== null && moveTask(dragId, col.id)}
               className="bg-[#f8f9fa] rounded-xl p-3 min-h-[400px]"
             >
-              {/* Column header */}
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full" style={{ background: col.color }}/>
+                  <span className="w-2 h-2 rounded-full" style={{ background: col.color }} />
                   <span className="text-[12px] font-semibold text-[#374151]">{col.label}</span>
                 </div>
                 <span className="text-[11px] font-medium text-[#9ca3af] bg-white border border-[#e5e7eb] px-1.5 py-0.5 rounded-full">
                   {colTasks.length}
                 </span>
               </div>
-
-              {/* Tasks */}
               <div className="space-y-2">
-                {colTasks.map(task => (
+                {colTasks.map((task) => (
                   <div
                     id={`task-card-${task.id}`}
                     key={task.id}
@@ -185,49 +308,37 @@ export default function TaskCenter() {
                           : 'border-[#e5e7eb]'
                     }`}
                   >
-                    {/* Top row */}
                     <div className="flex items-start justify-between gap-2 mb-2">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        {task.aiGenerated && (
+                        {task.aiGenerated ? (
                           <span className="inline-flex items-center gap-1 text-[9px] font-semibold text-[#7c3aed] bg-[#f5f3ff] px-1.5 py-0.5 rounded">
-                            <svg width="7" height="7" viewBox="0 0 8 8" fill="none"><path d="M4 .5l.7 1.4 1.7.8-1.2 1.2.3 2L4 5l-1.8.9.3-2L1.3 2.7l1.7-.8L4 .5z" fill="#7c3aed"/></svg>
                             AI
+                          </span>
+                        ) : (
+                          <span className="text-[9px] font-semibold text-[#6b7280] bg-[#f4f5f7] px-1.5 py-0.5 rounded">
+                            人工
                           </span>
                         )}
                         <span className="text-[9px] font-semibold" style={{ color: priorityColors[task.priority] }}>
                           {task.priority}
                         </span>
                       </div>
-                      <div className={`w-5 h-5 rounded-full bg-gradient-to-br ${avatarColors[task.assignee] || 'from-[#6b7280] to-[#374151]'} flex items-center justify-center text-white text-[8px] font-bold shrink-0`}>
+                      <div className="w-5 h-5 rounded-full bg-gradient-to-br from-[#2563eb] to-[#7c3aed] flex items-center justify-center text-white text-[8px] font-bold shrink-0">
                         {task.assignee}
                       </div>
                     </div>
-
                     <h4 className="text-[12px] font-semibold text-[#0f1117] leading-snug mb-1.5">{task.title}</h4>
                     <p className="text-[11px] text-[#6b7280] leading-relaxed mb-2 line-clamp-2">{task.desc}</p>
-
                     <div className="flex items-center justify-between">
                       <div className="flex gap-1 flex-wrap">
-                        {task.tags.map(tag => (
-                          <span key={tag} className="text-[9px] text-[#6b7280] bg-[#f4f5f7] px-1.5 py-0.5 rounded">{tag}</span>
+                        {task.tags.map((tag) => (
+                          <span key={tag} className="text-[9px] text-[#6b7280] bg-[#f4f5f7] px-1.5 py-0.5 rounded">
+                            {tag}
+                          </span>
                         ))}
                       </div>
                       <span className="text-[10px] text-[#9ca3af] shrink-0">{task.dueDate}</span>
                     </div>
-
-                    {col.id === 'review' && (
-                      <div className="flex gap-1.5 mt-2.5 pt-2 border-t border-[#f3f4f6]">
-                        <button
-                          onClick={() => moveTask(task.id, 'done')}
-                          className="flex-1 text-[10px] font-semibold py-1 bg-[#059669] text-white rounded transition-colors hover:bg-[#047857]"
-                        >
-                          ✓ 通过
-                        </button>
-                        <button className="flex-1 text-[10px] font-medium py-1 border border-[#e5e7eb] text-[#6b7280] rounded hover:bg-[#f8f9fa] transition-colors">
-                          ✕ 驳回
-                        </button>
-                      </div>
-                    )}
                   </div>
                 ))}
               </div>
@@ -236,63 +347,108 @@ export default function TaskCenter() {
         })}
       </div>
 
-      {/* Progress + Approval Workflow */}
-      <div className="grid grid-cols-2 gap-4">
-        {/* Progress */}
-        <div className="bg-white border border-[#e5e7eb] rounded-xl p-5">
-          <h3 className="text-[14px] font-semibold text-[#0f1117] mb-4">本周任务进度</h3>
-          <div className="space-y-3">
-            {[
-              { label: '定价与促销', done: 4, total: 5 },
-              { label: '内容与上架', done: 7, total: 12 },
-              { label: '库存管理', done: 3, total: 3 },
-              { label: '平台配置', done: 2, total: 4 },
-              { label: '报表与分析', done: 1, total: 2 },
-            ].map(item => (
-              <div key={item.label}>
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-[12px] text-[#374151]">{item.label}</span>
-                  <span className="text-[11px] font-mono text-[#6b7280]">{item.done}/{item.total}</span>
-                </div>
-                <div className="h-1.5 bg-[#f3f4f6] rounded-full overflow-hidden">
-                  <div className="h-full bg-[#2563eb] rounded-full transition-all" style={{ width: `${(item.done / item.total) * 100}%` }}/>
-                </div>
-              </div>
-            ))}
-          </div>
+      {showCreate ? (
+        <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center p-4">
+          <form
+            onSubmit={onCreate}
+            className="w-full max-w-lg bg-white rounded-xl border border-[#e5e7eb] p-5 space-y-3 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-[14px] font-semibold text-[#0f1117]">新建任务</h3>
+              <button type="button" onClick={() => setShowCreate(false)} className="text-[12px] text-[#6b7280]">
+                关闭
+              </button>
+            </div>
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[#6b7280]">标题</span>
+              <input
+                value={form.title}
+                onChange={(event) => setForm((prev) => ({ ...prev, title: event.target.value }))}
+                className="w-full border border-[#e5e7eb] rounded-md px-3 py-2 text-[13px]"
+                placeholder="例如：复盘本周转化率"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[#6b7280]">说明</span>
+              <textarea
+                value={form.description}
+                onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))}
+                className="w-full border border-[#e5e7eb] rounded-md px-3 py-2 text-[13px] min-h-[64px]"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="text-[11px] text-[#6b7280]">优先级</span>
+                <select
+                  value={form.priority}
+                  onChange={(event) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      priority: event.target.value as 'high' | 'medium' | 'low',
+                    }))
+                  }
+                  className="w-full border border-[#e5e7eb] rounded-md px-3 py-2 text-[13px]"
+                >
+                  <option value="high">高</option>
+                  <option value="medium">中</option>
+                  <option value="low">低</option>
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] text-[#6b7280]">负责人</span>
+                <select
+                  value={form.assigneeId}
+                  onChange={(event) => setForm((prev) => ({ ...prev, assigneeId: event.target.value }))}
+                  className="w-full border border-[#e5e7eb] rounded-md px-3 py-2 text-[13px]"
+                >
+                  <option value="">默认自己</option>
+                  {users
+                    .filter((user) => user.roleCodes.some((code) => code === 'operator' || code === 'ops_lead'))
+                    .map((user) => (
+                      <option key={user.id} value={user.id}>
+                        {user.displayName}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            </div>
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[#6b7280]">截止时间</span>
+              <input
+                type="datetime-local"
+                value={form.dueAt}
+                onChange={(event) => setForm((prev) => ({ ...prev, dueAt: event.target.value }))}
+                className="w-full border border-[#e5e7eb] rounded-md px-3 py-2 text-[13px]"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[#6b7280]">步骤（每行一条）</span>
+              <textarea
+                value={form.stepsText}
+                onChange={(event) => setForm((prev) => ({ ...prev, stepsText: event.target.value }))}
+                className="w-full border border-[#e5e7eb] rounded-md px-3 py-2 text-[13px] min-h-[88px] font-mono"
+              />
+            </label>
+            {createError ? <div className="text-[12px] text-[#dc2626]">{createError}</div> : null}
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowCreate(false)}
+                className="text-[12px] px-3 py-1.5 border border-[#e5e7eb] rounded-md"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={creating}
+                className="text-[12px] px-3 py-1.5 rounded-md bg-[#2563eb] text-white disabled:opacity-60"
+              >
+                {creating ? '创建中…' : '创建（source=manual）'}
+              </button>
+            </div>
+          </form>
         </div>
-
-        {/* Approval workflow */}
-        <div className="bg-white border border-[#e5e7eb] rounded-xl p-5">
-          <h3 className="text-[14px] font-semibold text-[#0f1117] mb-4">审批工作流</h3>
-          <div className="space-y-3">
-            {[
-              { step: 'AI 分析', desc: '助手生成任务与建议', status: 'done' },
-              { step: '草稿创建', desc: '自动执行或分配给团队成员', status: 'done' },
-              { step: '人工审核', desc: '运营主管审核 AI 输出', status: 'active' },
-              { step: '审批', desc: '主管通过、驳回或要求修改', status: 'pending' },
-              { step: '执行', desc: '助手自动执行已批准动作', status: 'pending' },
-            ].map((s, i) => (
-              <div key={i} className="flex items-start gap-3">
-                <div className="flex flex-col items-center shrink-0">
-                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold ${
-                    s.status === 'done' ? 'bg-[#059669] text-white' :
-                    s.status === 'active' ? 'bg-[#2563eb] text-white ring-4 ring-[#bfdbfe]' :
-                    'bg-[#f3f4f6] text-[#9ca3af] border border-[#e5e7eb]'
-                  }`}>
-                    {s.status === 'done' ? '✓' : i + 1}
-                  </div>
-                  {i < 4 && <div className="w-px h-4 bg-[#e5e7eb] mt-1"/>}
-                </div>
-                <div className="pb-1">
-                  <div className={`text-[12px] font-semibold ${s.status === 'pending' ? 'text-[#9ca3af]' : 'text-[#0f1117]'}`}>{s.step}</div>
-                  <div className="text-[11px] text-[#6b7280]">{s.desc}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
+      ) : null}
     </div>
   )
 }

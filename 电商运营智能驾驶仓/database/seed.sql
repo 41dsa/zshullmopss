@@ -88,6 +88,28 @@ SELECT * FROM (VALUES
     2::bigint,
     ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date + INTERVAL '2 day' + TIME '12:00') AT TIME ZONE 'Asia/Shanghai',
     0::smallint
+  ),
+  (
+    '调价建议待主管审批',
+    '无线耳机 Pro 调价方案，等待运营主管审批。',
+    'ai_suggestion',
+    'high',
+    'pending_review',
+    3::bigint,
+    2::bigint,
+    ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date + TIME '22:00') AT TIME ZONE 'Asia/Shanghai',
+    80::smallint
+  ),
+  (
+    '配置拼多多 API 同步设置',
+    '已完成库存同步 Webhook 地址更新。',
+    'manual',
+    'low',
+    'done',
+    3::bigint,
+    2::bigint,
+    ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - INTERVAL '1 day' + TIME '12:00') AT TIME ZONE 'Asia/Shanghai',
+    100::smallint
   )
 ) AS v(title, description, source, priority, status, assignee_id, creator_id, due_at, progress_percent)
 WHERE NOT EXISTS (
@@ -102,7 +124,10 @@ JOIN (VALUES
   ('审核 12 个商品的 AI 生成详情文案', 2, '标记可发布清单', false),
   ('复盘抖音闪购定价策略', 1, '导出近 7 日价差', true),
   ('复盘抖音闪购定价策略', 2, '提交调价建议', false),
-  ('确认补货订单 — SKU-3301', 1, '联系供应商确认交期', false)
+  ('确认补货订单 — SKU-3301', 1, '联系供应商确认交期', false),
+  ('调价建议待主管审批', 1, '整理调价依据', true),
+  ('调价建议待主管审批', 2, '提交主管审批', true),
+  ('配置拼多多 API 同步设置', 1, '更新 Webhook', true)
 ) AS s(title, step_order, step_content, is_done)
   ON t.title = s.title
 WHERE NOT EXISTS (

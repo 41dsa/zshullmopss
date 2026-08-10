@@ -1,7 +1,13 @@
-import { Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { RequestUser } from '../auth/jwt.strategy';
+import { OpsTaskStep } from './entities/ops-task-step.entity';
 import { OpsTask } from './entities/ops-task.entity';
 
 /** 业务日切时区（今日任务按此时区取自然日） */
@@ -31,11 +37,19 @@ export interface OpsTaskView {
   steps: OpsTaskStepView[];
 }
 
+export interface TaskStatsView {
+  todo: number;
+  inProgress: number;
+  pendingReview: number;
+  done: number;
+}
+
 @Injectable()
 export class TaskService {
   constructor(
     @InjectRepository(OpsTask)
     private readonly taskRepository: Repository<OpsTask>,
+    private readonly dataSource: DataSource,
   ) {}
 
   /**
@@ -56,13 +70,208 @@ export class TaskService {
       .andWhere('task.due_at < :dayEndUtc', { dayEndUtc })
       .addOrderBy('step.step_order', 'ASC');
 
-    if (isSelfOnlyOperator(user.roleCodes)) {
-      qb.andWhere('task.assignee_id = :assigneeId', { assigneeId: user.id });
-    }
+    applyVisibilityFilter(qb, user);
 
     const rows = await qb.getMany();
     const list = rows.map(toTaskView).sort(compareTodayTasks);
     return { list };
+  }
+
+  async listTasks(
+    user: RequestUser,
+    params: {
+      status?: string;
+      source?: string;
+      assigneeId?: number;
+      page: number;
+      pageSize: number;
+    },
+  ): Promise<{ list: OpsTaskView[]; total: number }> {
+    assertCanAccessTasks(user);
+
+    const page = Math.max(1, params.page);
+    const pageSize = Math.min(100, Math.max(1, params.pageSize));
+
+    const idQb = this.taskRepository.createQueryBuilder('task').select('task.id', 'id');
+    applyListFilters(idQb, user, params);
+    const total = await idQb.getCount();
+
+    const idRows = await idQb
+      .orderBy('task.updated_at', 'DESC')
+      .addOrderBy('task.id', 'DESC')
+      .offset((page - 1) * pageSize)
+      .limit(pageSize)
+      .getRawMany<{ id: string }>();
+    const ids = idRows.map((row) => row.id);
+    if (ids.length === 0) {
+      return { list: [], total };
+    }
+
+    const rows = await this.taskRepository.find({
+      where: { id: In(ids) },
+      relations: { steps: true },
+    });
+    const order = new Map(ids.map((id, index) => [id, index]));
+    rows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+    return { list: rows.map(toTaskView), total };
+  }
+
+  async getTaskStats(
+    user: RequestUser,
+    scope: 'self' | 'team' = 'self',
+  ): Promise<TaskStatsView> {
+    assertCanAccessTasks(user);
+
+    const effectiveScope =
+      scope === 'team' && (user.roleCodes.includes('ops_lead') || user.roleCodes.includes('admin'))
+        ? 'team'
+        : 'self';
+
+    const qb = this.taskRepository
+      .createQueryBuilder('task')
+      .select('task.status', 'status')
+      .addSelect('COUNT(*)', 'cnt')
+      .groupBy('task.status');
+
+    if (effectiveScope === 'self' || isSelfOnlyOperator(user.roleCodes)) {
+      qb.where('task.assignee_id = :assigneeId', { assigneeId: user.id });
+    }
+
+    const rows = await qb.getRawMany<{ status: string; cnt: string }>();
+    const stats: TaskStatsView = {
+      todo: 0,
+      inProgress: 0,
+      pendingReview: 0,
+      done: 0,
+    };
+    for (const row of rows) {
+      const count = Number(row.cnt);
+      if (row.status === 'todo') stats.todo = count;
+      else if (row.status === 'in_progress') stats.inProgress = count;
+      else if (row.status === 'pending_review') stats.pendingReview = count;
+      else if (row.status === 'done') stats.done = count;
+    }
+    return stats;
+  }
+
+  async getTaskById(user: RequestUser, taskId: number): Promise<OpsTaskView> {
+    assertCanAccessTasks(user);
+    const task = await this.taskRepository.findOne({
+      where: { id: String(taskId) },
+      relations: { steps: true },
+    });
+    if (!task) {
+      throw new NotFoundException('任务不存在');
+    }
+    assertCanViewTask(user, task);
+    return toTaskView(task);
+  }
+
+  async createManualTask(
+    user: RequestUser,
+    body: {
+      title: string;
+      description?: string;
+      priority: 'high' | 'medium' | 'low';
+      assigneeId?: number;
+      dueAt?: string;
+      steps: string[];
+      productId?: number;
+    },
+  ): Promise<{ taskId: number }> {
+    assertCanAccessTasks(user);
+
+    const stepTexts = body.steps.map((item) => item.trim()).filter((item) => item.length > 0);
+    if (stepTexts.length === 0) {
+      throw new BadRequestException('至少需要一个有效步骤');
+    }
+
+    const assigneeId = body.assigneeId ?? user.id;
+    if (isSelfOnlyOperator(user.roleCodes) && assigneeId !== user.id) {
+      throw new ForbiddenException('只能给自己创建任务');
+    }
+
+    const saved = await this.dataSource.transaction(async (manager) => {
+      const taskRepo = manager.getRepository(OpsTask);
+      const stepRepo = manager.getRepository(OpsTaskStep);
+      const task = await taskRepo.save(
+        taskRepo.create({
+          title: body.title.trim().slice(0, 256),
+          description: body.description?.trim() || null,
+          source: 'manual',
+          priority: body.priority,
+          status: 'todo',
+          assigneeId: String(assigneeId),
+          creatorId: String(user.id),
+          dueAt: body.dueAt ? new Date(body.dueAt) : null,
+          progressPercent: 0,
+          productId: body.productId != null ? String(body.productId) : null,
+          diagnosisReportId: null,
+          aiSessionId: null,
+          remindSent: false,
+        }),
+      );
+
+      await stepRepo.save(
+        stepTexts.map((content, index) =>
+          stepRepo.create({
+            taskId: task.id,
+            stepOrder: index + 1,
+            stepContent: content.slice(0, 512),
+            isDone: false,
+            doneAt: null,
+          }),
+        ),
+      );
+      return task;
+    });
+
+    return { taskId: Number(saved.id) };
+  }
+}
+
+function assertCanAccessTasks(user: RequestUser): void {
+  if (user.roleCodes.includes('boss') && !canSeeOpsTasks(user.roleCodes)) {
+    throw new ForbiddenException('老板角色不开放任务中心');
+  }
+  if (!canSeeOpsTasks(user.roleCodes)) {
+    throw new ForbiddenException('无任务访问权限');
+  }
+}
+
+function assertCanViewTask(user: RequestUser, task: OpsTask): void {
+  if (isSelfOnlyOperator(user.roleCodes)) {
+    if (task.assigneeId == null || Number(task.assigneeId) !== user.id) {
+      throw new ForbiddenException('只能查看自己的任务');
+    }
+  }
+}
+
+function applyVisibilityFilter(qb: SelectQueryBuilder<OpsTask>, user: RequestUser): void {
+  if (isSelfOnlyOperator(user.roleCodes)) {
+    qb.andWhere('task.assignee_id = :assigneeId', { assigneeId: user.id });
+  }
+}
+
+function applyListFilters(
+  qb: SelectQueryBuilder<OpsTask>,
+  user: RequestUser,
+  params: { status?: string; source?: string; assigneeId?: number },
+): void {
+  applyVisibilityFilter(qb, user);
+  if (params.status) {
+    qb.andWhere('task.status = :status', { status: params.status });
+  }
+  if (params.source) {
+    qb.andWhere('task.source = :source', { source: params.source });
+  }
+  if (params.assigneeId != null) {
+    if (isSelfOnlyOperator(user.roleCodes) && params.assigneeId !== user.id) {
+      throw new ForbiddenException('只能查看自己的任务');
+    }
+    qb.andWhere('task.assignee_id = :filterAssigneeId', {
+      filterAssigneeId: params.assigneeId,
+    });
   }
 }
 

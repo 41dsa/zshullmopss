@@ -559,6 +559,108 @@ export async function fetchTodayTasks(): Promise<{ list: OpsTaskView[] }> {
   return request<{ list: OpsTaskView[] }>('/api/v1/dashboard/today-tasks')
 }
 
+export interface TaskStatsView {
+  todo: number
+  inProgress: number
+  pendingReview: number
+  done: number
+}
+
+export async function fetchTasks(params?: {
+  status?: string
+  source?: string
+  assigneeId?: number
+  page?: number
+  pageSize?: number
+}): Promise<{ list: OpsTaskView[]; total: number }> {
+  const page = params?.page ?? 1
+  const pageSize = params?.pageSize ?? 50
+  if (USE_MOCK) {
+    await delay(200)
+    let list = [
+      ...MOCK_TODAY_TASKS,
+      {
+        id: 6,
+        title: '配置拼多多 API 同步设置',
+        description: '已完成',
+        source: 'manual',
+        priority: 'low',
+        status: 'done',
+        assigneeId: 3,
+        dueAt: new Date().toISOString(),
+        progressPercent: 100,
+        productId: null,
+        diagnosisReportId: null,
+        aiSessionId: null,
+        steps: [],
+      },
+      {
+        id: 5,
+        title: '调价建议待主管审批',
+        description: '待审批',
+        source: 'ai_suggestion',
+        priority: 'high',
+        status: 'pending_review',
+        assigneeId: 3,
+        dueAt: new Date().toISOString(),
+        progressPercent: 80,
+        productId: null,
+        diagnosisReportId: null,
+        aiSessionId: null,
+        steps: [],
+      },
+    ]
+    if (params?.status) list = list.filter((item) => item.status === params.status)
+    if (params?.source) list = list.filter((item) => item.source === params.source)
+    return { list, total: list.length }
+  }
+  const search = new URLSearchParams({
+    page: String(page),
+    pageSize: String(pageSize),
+  })
+  if (params?.status) search.set('status', params.status)
+  if (params?.source) search.set('source', params.source)
+  if (params?.assigneeId != null) search.set('assigneeId', String(params.assigneeId))
+  return request<{ list: OpsTaskView[]; total: number }>(`/api/v1/tasks?${search.toString()}`)
+}
+
+export async function fetchTaskStats(scope: 'self' | 'team' = 'self'): Promise<TaskStatsView> {
+  if (USE_MOCK) {
+    await delay(150)
+    return { todo: 2, inProgress: 1, pendingReview: 1, done: 1 }
+  }
+  return request<TaskStatsView>(`/api/v1/tasks/stats?scope=${scope}`)
+}
+
+export async function fetchTaskDetail(taskId: number): Promise<OpsTaskView> {
+  if (USE_MOCK) {
+    await delay(150)
+    const found = MOCK_TODAY_TASKS.find((item) => item.id === taskId)
+    if (!found) throw new Error('任务不存在')
+    return found
+  }
+  return request<OpsTaskView>(`/api/v1/tasks/${taskId}`)
+}
+
+export async function createTask(body: {
+  title: string
+  description?: string
+  priority: 'high' | 'medium' | 'low'
+  assigneeId?: number
+  dueAt?: string
+  steps: string[]
+  productId?: number
+}): Promise<{ taskId: number }> {
+  if (USE_MOCK) {
+    await delay(250)
+    return { taskId: Math.floor(Math.random() * 10000) + 100 }
+  }
+  return request<{ taskId: number }>('/api/v1/tasks', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
 export async function fetchProductData(productId: number): Promise<ProductDataView> {
   if (USE_MOCK) {
     await delay(200)
