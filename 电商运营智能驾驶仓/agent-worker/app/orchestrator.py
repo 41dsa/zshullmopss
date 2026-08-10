@@ -1,6 +1,8 @@
 from typing import Any
 
+from app.config import Settings, get_settings
 from app.llm.client import LlmClient
+from app.tools.nest_client import fetch_product
 from app.tools.registry import assert_tool_allowed, list_allowed_tools
 
 
@@ -18,8 +20,9 @@ class Orchestrator:
         "content": ["get_product", "generate_title", "generate_description", "generate_video_script"],
     }
 
-    def __init__(self, llm: LlmClient) -> None:
+    def __init__(self, llm: LlmClient, settings: Settings | None = None) -> None:
         self.llm = llm
+        self.settings = settings or get_settings()
 
     def plan_tools(self, scene_code: str) -> list[str]:
         tools = self.SCENE_ROUTES.get(scene_code, self.SCENE_ROUTES["free_text"])
@@ -29,12 +32,14 @@ class Orchestrator:
 
     async def run_scaffold(self, scene_code: str, payload: dict[str, Any]) -> dict[str, Any]:
         planned = self.plan_tools(scene_code)
+        tool_results = await self._execute_available_tools(planned, payload)
         prompt = f"scene={scene_code}; payload_keys={sorted(payload.keys())}; tools={planned}"
         llm_result = await self.llm.complete(prompt, system="You are an ecommerce ops agent scaffold.")
         return {
             "sceneCode": scene_code,
             "plannedTools": planned,
             "allowedToolsCatalog": list_allowed_tools(),
+            "toolResults": tool_results,
             "llm": {
                 "mode": llm_result.get("mode"),
                 "model": llm_result.get("model"),
@@ -43,3 +48,28 @@ class Orchestrator:
             "status": "scaffold",
             "message": "Orchestrator scaffold only; business agents will be implemented in later tasks.",
         }
+
+    async def _execute_available_tools(
+        self,
+        planned: list[str],
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        """当前仅落地 get_product；其余 Tool 后续任务接入。"""
+        results: dict[str, Any] = {}
+        if "get_product" not in planned:
+            return results
+
+        product_id = payload.get("productId") or payload.get("product_id")
+        if product_id is None:
+            results["get_product"] = {"status": "skipped", "reason": "productId missing"}
+            return results
+
+        try:
+            product = await fetch_product(self.settings, int(product_id))
+            results["get_product"] = {"status": "ok", "data": product}
+        except Exception as exc:  # noqa: BLE001 — scaffold 需回传错误给调用方
+            results["get_product"] = {
+                "status": "error",
+                "message": str(exc),
+            }
+        return results

@@ -152,6 +152,6 @@ describe('PlatformSyncService', () => {
     expect(job.status).toBe('success');
     expect(connection.lastSyncStatus).toBe('success');
     expect(platformAdapter.pullAndPersist).toHaveBeenCalledWith('1', 'full');
-    expect(redis.del).toHaveBeenCalledWith('dashboard:overview');
+    expect(redis.del).toHaveBeenCalledWith('dashboard:overview', 'dashboard:overview:dod');
   });
 });

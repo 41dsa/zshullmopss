@@ -1,15 +1,19 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Between, Repository } from 'typeorm';
+import { CompetitorSnapshot } from '../platform/entities/competitor-snapshot.entity';
 import { OrderDailyStat } from '../platform/entities/order-daily-stat.entity';
 import { PlatformConnection } from '../platform/entities/platform-connection.entity';
 import { ProductDailyStat } from '../platform/entities/product-daily-stat.entity';
+import { ProductReviewSummary } from '../platform/entities/product-review-summary.entity';
 import { Product } from '../platform/entities/product.entity';
 import { SalesDailyStat } from '../platform/entities/sales-daily-stat.entity';
 import { TrafficDailyStat } from '../platform/entities/traffic-daily-stat.entity';
 
 /** 单次查询允许的最大日跨度（含起止日） */
 export const MAX_DATA_RANGE_DAYS = 93;
+/** 商品近期指标摘要默认天数 */
+export const PRODUCT_METRICS_LOOKBACK_DAYS = 7;
 
 export interface SalesRowView {
   statDate: string;
@@ -50,6 +54,10 @@ export class DataService {
     private readonly productRepository: Repository<Product>,
     @InjectRepository(ProductDailyStat)
     private readonly productDailyRepository: Repository<ProductDailyStat>,
+    @InjectRepository(ProductReviewSummary)
+    private readonly reviewRepository: Repository<ProductReviewSummary>,
+    @InjectRepository(CompetitorSnapshot)
+    private readonly competitorRepository: Repository<CompetitorSnapshot>,
   ) {}
 
   async listSales(
@@ -129,6 +137,102 @@ export class DataService {
       dataUpdatedAt: row.dataUpdatedAt.toISOString(),
     }));
     return { list, dataUpdatedAt: maxUpdatedAt(list.map((item) => item.dataUpdatedAt)) };
+  }
+
+  async getProduct(productId: number) {
+    const product = await this.productRepository.findOne({
+      where: { id: String(productId) },
+    });
+    if (!product) {
+      throw new NotFoundException('商品不存在');
+    }
+
+    const endDate = new Date();
+    endDate.setUTCHours(0, 0, 0, 0);
+    const startDate = new Date(endDate);
+    startDate.setUTCDate(endDate.getUTCDate() - (PRODUCT_METRICS_LOOKBACK_DAYS - 1));
+    const rangeStart = startDate.toISOString().slice(0, 10);
+    const rangeEnd = endDate.toISOString().slice(0, 10);
+
+    const dailyRows = await this.productDailyRepository.find({
+      where: {
+        productId: product.id,
+        statDate: Between(rangeStart, rangeEnd),
+      },
+      order: { statDate: 'DESC' },
+    });
+
+    const daily = dailyRows.map((row) => ({
+      statDate: normalizeDate(row.statDate),
+      salesAmountCent: toNumber(row.salesAmountCent),
+      salesQty: toNumber(row.salesQty),
+      conversionRate: row.conversionRate == null ? null : Number(row.conversionRate),
+      searchTraffic: row.searchTraffic == null ? null : toNumber(row.searchTraffic),
+      clickRate: row.clickRate == null ? null : Number(row.clickRate),
+      trendFlag: row.trendFlag,
+      dataUpdatedAt: row.dataUpdatedAt.toISOString(),
+    }));
+
+    const salesAmountCent = daily.reduce((sum, row) => sum + row.salesAmountCent, 0);
+    const salesQty = daily.reduce((sum, row) => sum + row.salesQty, 0);
+    const conversionSamples = daily
+      .map((row) => row.conversionRate)
+      .filter((value): value is number => value != null);
+    const conversionRate =
+      conversionSamples.length === 0
+        ? null
+        : conversionSamples.reduce((sum, value) => sum + value, 0) / conversionSamples.length;
+    const searchTraffic = daily.reduce(
+      (sum, row) => sum + (row.searchTraffic ?? 0),
+      0,
+    );
+    const metricsMissing = daily.length === 0;
+
+    const review = await this.reviewRepository.findOne({
+      where: { productId: product.id },
+    });
+    const competitors = await this.competitorRepository.find({
+      where: { productId: product.id },
+      order: { capturedAt: 'DESC' },
+      take: 5,
+    });
+
+    return {
+      id: Number(product.id),
+      connectionId: Number(product.connectionId),
+      externalProductId: product.externalProductId,
+      productName: product.productName,
+      categoryName: product.categoryName,
+      priceCent: product.priceCent == null ? null : toNumber(product.priceCent),
+      aiScore: product.aiScore == null ? null : Number(product.aiScore),
+      status: product.status,
+      metricsSummary: {
+        rangeStart,
+        rangeEnd,
+        salesAmountCent,
+        salesQty,
+        conversionRate,
+        searchTraffic: metricsMissing ? null : searchTraffic,
+        trendFlag: daily[0]?.trendFlag ?? null,
+        dataUpdatedAt: maxUpdatedAt(daily.map((row) => row.dataUpdatedAt)),
+        metricsMissing,
+        daily,
+      },
+      reviewSummary: review
+        ? {
+            ratingAvg: review.ratingAvg == null ? null : Number(review.ratingAvg),
+            reviewCount: review.reviewCount == null ? null : toNumber(review.reviewCount),
+            summaryText: review.summaryText,
+            updatedAt: review.updatedAt.toISOString(),
+          }
+        : null,
+      competitorSnapshots: competitors.map((item) => ({
+        competitorName: item.competitorName,
+        competitorPriceCent:
+          item.competitorPriceCent == null ? null : toNumber(item.competitorPriceCent),
+        capturedAt: item.capturedAt.toISOString(),
+      })),
+    };
   }
 
   async listTraffic(

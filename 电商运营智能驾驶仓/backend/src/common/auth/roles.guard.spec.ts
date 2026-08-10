@@ -43,4 +43,18 @@ describe('RolesGuard', () => {
     );
     expect(guard.canActivate(contextWithRoles(['ops_lead', 'operator']))).toBe(true);
   });
+
+  it('allows internal auth without user roles', () => {
+    reflector.getAllAndOverride.mockImplementation((key: unknown) =>
+      key === ROLES_KEY ? ['admin'] : undefined,
+    );
+    const context = {
+      getHandler: () => ({}),
+      getClass: () => ({}),
+      switchToHttp: () => ({
+        getRequest: () => ({ internalAuth: true }),
+      }),
+    } as never;
+    expect(guard.canActivate(context)).toBe(true);
+  });
 });

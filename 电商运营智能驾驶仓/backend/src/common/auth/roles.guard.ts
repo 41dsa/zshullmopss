@@ -14,7 +14,13 @@ export class RolesGuard implements CanActivate {
     if (!required || required.length === 0) {
       return true;
     }
-    const request = context.switchToHttp().getRequest<{ user?: { roleCodes?: string[] } }>();
+    const request = context.switchToHttp().getRequest<{
+      user?: { roleCodes?: string[] };
+      internalAuth?: boolean;
+    }>();
+    if (request.internalAuth) {
+      return true;
+    }
     const roleCodes = request.user?.roleCodes ?? [];
     // 多角色取并集：具备任一所需角色即通过
     const allowed = required.some((role) => roleCodes.includes(role));

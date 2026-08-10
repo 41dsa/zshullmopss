@@ -196,7 +196,7 @@ export class PlatformSyncService {
   private async invalidateDashboardCache(): Promise<void> {
     try {
       await this.ensureRedisReady();
-      await this.redis.del(DASHBOARD_CACHE_KEY);
+      await this.redis.del(DASHBOARD_CACHE_KEY, `${DASHBOARD_CACHE_KEY}:dod`);
     } catch (error) {
       this.logger.warn(
         `dashboard cache invalidate skipped: ${error instanceof Error ? error.message : String(error)}`,

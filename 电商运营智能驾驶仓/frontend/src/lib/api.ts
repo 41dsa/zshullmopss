@@ -370,6 +370,107 @@ export async function fetchTrafficData(params: {
   return request<DataListResult<TrafficDailyRow>>(`/api/v1/data/traffic?${buildDateQuery(params)}`)
 }
 
+export interface ProductMetricsSummary {
+  rangeStart: string
+  rangeEnd: string
+  salesAmountCent: number
+  salesQty: number
+  conversionRate: number | null
+  searchTraffic: number | null
+  trendFlag: string | null
+  dataUpdatedAt: string | null
+  metricsMissing: boolean
+}
+
+export interface ProductDataView {
+  id: number
+  connectionId: number
+  externalProductId: string
+  productName: string
+  categoryName: string | null
+  priceCent: number | null
+  aiScore: number | null
+  status: string
+  metricsSummary: ProductMetricsSummary
+  reviewSummary: {
+    ratingAvg: number | null
+    reviewCount: number | null
+    summaryText: string | null
+    updatedAt: string
+  } | null
+  competitorSnapshots: Array<{
+    competitorName: string | null
+    competitorPriceCent: number | null
+    capturedAt: string
+  }>
+}
+
+export interface DashboardOverviewView {
+  gmv: number
+  orderCount: number
+  grossProfit: number
+  gmvChangeRate: number | null
+  orderChangeRate: number | null
+  profitChangeRate: number | null
+  dataUpdatedAt: string | null
+  compareType: 'wow' | 'dod'
+  statDate: string | null
+  empty: boolean
+}
+
+export async function fetchDashboardOverview(
+  compareType: 'wow' | 'dod' = 'wow',
+): Promise<DashboardOverviewView> {
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      gmv: 17950000,
+      orderCount: 75,
+      grossProfit: 5140000,
+      gmvChangeRate: 0.184,
+      orderChangeRate: 0.121,
+      profitChangeRate: 0.098,
+      dataUpdatedAt: new Date().toISOString(),
+      compareType,
+      statDate: new Date().toISOString().slice(0, 10),
+      empty: false,
+    }
+  }
+  return request<DashboardOverviewView>(
+    `/api/v1/dashboard/overview?compareType=${compareType}`,
+  )
+}
+
+export async function fetchProductData(productId: number): Promise<ProductDataView> {
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      id: productId,
+      connectionId: 1,
+      externalProductId: `MOCK-${productId}`,
+      productName: '模拟商品',
+      categoryName: '日用百货',
+      priceCent: 8900,
+      aiScore: 72,
+      status: 'on_sale',
+      metricsSummary: {
+        rangeStart: '2026-08-04',
+        rangeEnd: '2026-08-10',
+        salesAmountCent: 56000,
+        salesQty: 28,
+        conversionRate: 0.032,
+        searchTraffic: 1200,
+        trendFlag: 'up',
+        dataUpdatedAt: new Date().toISOString(),
+        metricsMissing: false,
+      },
+      reviewSummary: null,
+      competitorSnapshots: [],
+    }
+  }
+  return request<ProductDataView>(`/api/v1/data/products/${productId}`)
+}
+
 export async function fetchPlatformSyncJob(jobId: number): Promise<PlatformSyncJobView> {
   if (USE_MOCK) {
     await delay(150)

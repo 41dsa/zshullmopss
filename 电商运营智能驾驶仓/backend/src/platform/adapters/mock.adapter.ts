@@ -50,7 +50,8 @@ export class MockPlatformAdapter implements PlatformAdapter {
     connectionId: string,
     jobType: 'full' | 'incremental',
   ): Promise<SyncPullStats> {
-    const dayCount = jobType === 'full' ? 7 : 1;
+    // 全量拉 14 天：首页 wow（较上周同日）有对照数据
+    const dayCount = jobType === 'full' ? 14 : 1;
     const dates = buildRecentDates(dayCount);
     const now = new Date();
 

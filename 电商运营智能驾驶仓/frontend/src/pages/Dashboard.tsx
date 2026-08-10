@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid,
   Tooltip, ResponsiveContainer
 } from 'recharts'
+import { fetchDashboardOverview, type DashboardOverviewView } from '@/lib/api'
+import { formatCentsToYuan, formatChangeRate, formatDateTime, formatPercent } from '@/lib/format'
 
 const gmvData = [
   { day: '周一', value: 142000 },
@@ -25,44 +27,72 @@ const orderData = [
   { day: '周日', orders: 490, returns: 22 },
 ]
 
-const kpis = [
-  {
-    label: 'GMV（近7日）',
-    value: '¥1,309,000',
-    change: '+18.4%',
-    positive: true,
-    sub: '较上周 ¥1,105,000',
-    color: '#2563eb',
-    bg: '#eff6ff',
-  },
-  {
-    label: '订单总数',
-    value: '3,275',
-    change: '+12.1%',
-    positive: true,
-    sub: '165 笔待发货',
-    color: '#7c3aed',
-    bg: '#f5f3ff',
-  },
-  {
-    label: '毛利',
-    value: '¥392,700',
-    change: '+9.8%',
-    positive: true,
-    sub: '毛利率：30.0%',
-    color: '#059669',
-    bg: '#f0fdf4',
-  },
-  {
-    label: '转化率',
-    value: '3.84%',
-    change: '-0.3pp',
-    positive: false,
-    sub: '上周为 4.14%',
-    color: '#dc2626',
-    bg: '#fff1f2',
-  },
-]
+type KpiCardView = {
+  label: string
+  value: string
+  change: string
+  positive: boolean
+  sub: string
+  color: string
+  bg: string
+}
+
+function buildKpis(overview: DashboardOverviewView | null, loading: boolean): KpiCardView[] {
+  if (loading && !overview) {
+    return [
+      { label: '今日 GMV', value: '…', change: '—', positive: true, sub: '加载中', color: '#2563eb', bg: '#eff6ff' },
+      { label: '今日订单', value: '…', change: '—', positive: true, sub: '加载中', color: '#7c3aed', bg: '#f5f3ff' },
+      { label: '今日毛利', value: '…', change: '—', positive: true, sub: '加载中', color: '#059669', bg: '#f0fdf4' },
+      { label: '毛利率', value: '…', change: '—', positive: true, sub: '加载中', color: '#dc2626', bg: '#fff1f2' },
+    ]
+  }
+
+  const empty = !overview || overview.empty
+  const marginRate =
+    overview && overview.gmv > 0 ? overview.grossProfit / overview.gmv : null
+  const compareLabel = overview?.compareType === 'dod' ? '较昨日' : '较上周同日'
+
+  return [
+    {
+      label: '今日 GMV',
+      value: empty ? '—' : formatCentsToYuan(overview!.gmv),
+      change: empty ? '—' : formatChangeRate(overview!.gmvChangeRate),
+      positive: (overview?.gmvChangeRate ?? 0) >= 0,
+      sub: empty
+        ? '暂无同步数据，请先在设置中同步'
+        : `${compareLabel} · 更新于 ${overview!.dataUpdatedAt ? formatDateTime(overview!.dataUpdatedAt) : '—'}`,
+      color: '#2563eb',
+      bg: '#eff6ff',
+    },
+    {
+      label: '今日订单',
+      value: empty ? '—' : overview!.orderCount.toLocaleString('zh-CN'),
+      change: empty ? '—' : formatChangeRate(overview!.orderChangeRate),
+      positive: (overview?.orderChangeRate ?? 0) >= 0,
+      sub: empty ? '暂无订单日统计' : compareLabel,
+      color: '#7c3aed',
+      bg: '#f5f3ff',
+    },
+    {
+      label: '今日毛利',
+      value: empty ? '—' : formatCentsToYuan(overview!.grossProfit),
+      change: empty ? '—' : formatChangeRate(overview!.profitChangeRate),
+      positive: (overview?.profitChangeRate ?? 0) >= 0,
+      sub: empty ? '暂无毛利日统计' : compareLabel,
+      color: '#059669',
+      bg: '#f0fdf4',
+    },
+    {
+      label: '毛利率',
+      value: empty || marginRate == null ? '—' : formatPercent(marginRate),
+      change: '—',
+      positive: true,
+      sub: empty ? '由 GMV / 毛利推算' : '今日毛利 ÷ 今日 GMV',
+      color: '#dc2626',
+      bg: '#fff1f2',
+    },
+  ]
+}
 
 const aiDiagnosis = [
   {
@@ -102,13 +132,15 @@ const priorityColors: Record<string, string> = {
   '低': '#6b7280',
 }
 
-function KPICard({ label, value, change, positive, sub, color, bg }: typeof kpis[0]) {
+function KPICard({ label, value, change, positive, sub, color, bg }: KpiCardView) {
+  const badgeColor = positive ? color : '#dc2626'
+  const badgeBg = positive ? bg : '#fff1f2'
   return (
     <div className="bg-white border border-[#e5e7eb] rounded-xl p-5 flex flex-col gap-3">
       <div className="flex items-center justify-between">
         <span className="text-[12px] font-medium text-[#6b7280]">{label}</span>
         <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full`}
-          style={{ color, background: bg }}>
+          style={{ color: badgeColor, background: badgeBg }}>
           {change}
         </span>
       </div>
@@ -121,6 +153,34 @@ function KPICard({ label, value, change, positive, sub, color, bg }: typeof kpis
 export default function Dashboard() {
   const navigate = useNavigate()
   const [taskList, setTaskList] = useState(tasks)
+  const [overview, setOverview] = useState<DashboardOverviewView | null>(null)
+  const [overviewLoading, setOverviewLoading] = useState(true)
+  const [overviewError, setOverviewError] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    async function loadOverview() {
+      setOverviewLoading(true)
+      setOverviewError('')
+      try {
+        const result = await fetchDashboardOverview('wow')
+        if (!cancelled) setOverview(result)
+      } catch (error) {
+        if (!cancelled) {
+          setOverview(null)
+          setOverviewError(error instanceof Error ? error.message : '加载经营概览失败')
+        }
+      } finally {
+        if (!cancelled) setOverviewLoading(false)
+      }
+    }
+    void loadOverview()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const kpis = buildKpis(overview, overviewLoading)
 
   const toggleTask = (id: number) => {
     setTaskList(prev => prev.map(t => t.id === id ? { ...t, done: !t.done } : t))
@@ -136,6 +196,11 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-6 max-w-[1400px]">
+      {overviewError ? (
+        <div className="text-[12px] text-[#dc2626] bg-[#fff1f2] border border-[#fecaca] rounded-lg px-3 py-2">
+          {overviewError}
+        </div>
+      ) : null}
       {/* KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {kpis.map(kpi => <KPICard key={kpi.label} {...kpi} />)}

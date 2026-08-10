@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { RadarChart, Radar, PolarGrid, PolarAngleAxis, ResponsiveContainer, Tooltip } from 'recharts'
+import { fetchProductData, type ProductDataView } from '@/lib/api'
+import { formatCentsToYuan, formatDateTime } from '@/lib/format'
 
 const products = [
   { id: 'DY-2847', name: '无线耳机 Pro X1', category: '数码', price: 205, sales: 1240, gmv: 254200, aiScore: 62, status: 'warning', platform: '抖音' },
@@ -50,16 +52,98 @@ export default function ProductCenter() {
   const navigate = useNavigate()
   const [selected, setSelected] = useState(products[0])
   const [search, setSearch] = useState('')
+  const [lookupId, setLookupId] = useState('1')
+  const [liveProduct, setLiveProduct] = useState<ProductDataView | null>(null)
+  const [lookupLoading, setLookupLoading] = useState(false)
+  const [lookupError, setLookupError] = useState('')
 
   const filtered = products.filter(p =>
     p.name.toLowerCase().includes(search.toLowerCase()) ||
     p.category.toLowerCase().includes(search.toLowerCase())
   )
 
+  async function loadLiveProduct() {
+    const productId = Number(lookupId)
+    if (!Number.isInteger(productId) || productId <= 0) {
+      setLookupError('请输入有效的商品 ID（正整数）')
+      setLiveProduct(null)
+      return
+    }
+    setLookupLoading(true)
+    setLookupError('')
+    try {
+      const result = await fetchProductData(productId)
+      setLiveProduct(result)
+    } catch (error) {
+      setLiveProduct(null)
+      setLookupError(error instanceof Error ? error.message : '查询失败')
+    } finally {
+      setLookupLoading(false)
+    }
+  }
+
   return (
     <div className="flex gap-4 max-w-[1400px]">
       {/* Product table */}
       <div className="flex-1 min-w-0 space-y-4">
+        <div className="bg-white border border-[#e5e7eb] rounded-xl p-4 flex flex-wrap items-end gap-3">
+          <div>
+            <div className="text-[12px] font-semibold text-[#0f1117]">同步商品查询</div>
+            <p className="text-[11px] text-[#6b7280] mt-0.5">
+              按数据库商品 ID 拉取基础信息与近 7 日指标（与诊断 Tool 同源）
+            </p>
+          </div>
+          <label className="text-[11px] text-[#6b7280]">
+            商品 ID
+            <input
+              value={lookupId}
+              onChange={(event) => setLookupId(event.target.value)}
+              className="ml-2 w-24 px-2 py-1.5 text-[12px] font-mono bg-white border border-[#e5e7eb] rounded-md focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20 focus:border-[#2563eb]"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => void loadLiveProduct()}
+            disabled={lookupLoading}
+            className="px-3 py-1.5 text-[12px] font-medium bg-[#2563eb] text-white rounded-md hover:bg-[#1d4ed8] disabled:opacity-60"
+          >
+            {lookupLoading ? '查询中…' : '查询'}
+          </button>
+          {lookupError ? <span className="text-[12px] text-[#dc2626]">{lookupError}</span> : null}
+          {liveProduct ? (
+            <div className="w-full text-[12px] text-[#374151] border-t border-[#f3f4f6] pt-3 mt-1">
+              <div className="font-medium text-[#0f1117]">
+                {liveProduct.productName}
+                <span className="ml-2 font-mono text-[11px] text-[#9ca3af]">
+                  #{liveProduct.id} · {liveProduct.externalProductId}
+                </span>
+              </div>
+              <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#6b7280]">
+                <span>类目 {liveProduct.categoryName ?? '—'}</span>
+                <span>
+                  价格{' '}
+                  {liveProduct.priceCent == null ? '—' : formatCentsToYuan(liveProduct.priceCent)}
+                </span>
+                <span>
+                  近7日销量 {liveProduct.metricsSummary.metricsMissing ? '暂无指标' : liveProduct.metricsSummary.salesQty}
+                </span>
+                <span>
+                  近7日销售额{' '}
+                  {liveProduct.metricsSummary.metricsMissing
+                    ? '—'
+                    : formatCentsToYuan(liveProduct.metricsSummary.salesAmountCent)}
+                </span>
+                <span>
+                  更新于{' '}
+                  {liveProduct.metricsSummary.dataUpdatedAt
+                    ? formatDateTime(liveProduct.metricsSummary.dataUpdatedAt)
+                    : '—'}
+                </span>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
         {/* Filters */}
         <div className="flex items-center gap-3">
           <div className="relative flex-1 max-w-xs">

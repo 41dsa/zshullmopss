@@ -1,4 +1,5 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Param, ParseIntPipe, Query } from '@nestjs/common';
+import { AllowInternal } from '../common/auth/allow-internal.decorator';
 import { Public } from '../common/auth/public.decorator';
 import { Roles } from '../common/auth/roles.decorator';
 import { DataRangeQueryDto } from './dto/data-range.query.dto';
@@ -30,5 +31,12 @@ export class DataController {
   @Roles('operator', 'ops_lead', 'boss', 'admin')
   listTraffic(@Query() query: DataRangeQueryDto) {
     return this.dataService.listTraffic(query.startDate, query.endDate, query.productId);
+  }
+
+  @Get('products/:productId')
+  @Roles('operator', 'ops_lead', 'boss', 'admin')
+  @AllowInternal()
+  getProduct(@Param('productId', ParseIntPipe) productId: number) {
+    return this.dataService.getProduct(productId);
   }
 }
