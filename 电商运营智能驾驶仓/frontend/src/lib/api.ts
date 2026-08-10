@@ -252,6 +252,9 @@ export interface AiConfigFormValues {
   apiKey: string
   timeoutSeconds: string
   hasApiKey: boolean
+  platformWriteEnabled: string
+  platformWriteAllowActions: string
+  platformWriteAllowConnectionIds: string
 }
 
 function mapAiConfigListToForm(list: AiConfigListItem[]): AiConfigFormValues {
@@ -264,6 +267,11 @@ function mapAiConfigListToForm(list: AiConfigListItem[]): AiConfigFormValues {
     apiKey: '',
     timeoutSeconds: byKey['llm.timeout_seconds']?.configValueMasked || '30',
     hasApiKey: Boolean(byKey['llm.api_key']?.hasValue),
+    platformWriteEnabled: byKey['platform_write.enabled']?.configValueMasked || '0',
+    platformWriteAllowActions:
+      byKey['platform_write.allow_actions']?.configValueMasked || 'title',
+    platformWriteAllowConnectionIds:
+      byKey['platform_write.allow_connection_ids']?.configValueMasked || '*',
   }
 }
 
@@ -278,6 +286,9 @@ export async function fetchAiConfig(): Promise<AiConfigFormValues> {
       apiKey: '',
       timeoutSeconds: '30',
       hasApiKey: true,
+      platformWriteEnabled: '0',
+      platformWriteAllowActions: 'title',
+      platformWriteAllowConnectionIds: '*',
     }
   }
   const result = await request<{ list: AiConfigListItem[] }>('/api/v1/settings/ai-config')
@@ -291,6 +302,9 @@ export async function saveAiConfig(values: {
   baseUrl: string
   apiKey?: string
   timeoutSeconds: string
+  platformWriteEnabled: string
+  platformWriteAllowActions: string
+  platformWriteAllowConnectionIds: string
 }): Promise<{ success: true }> {
   if (USE_MOCK) {
     await delay(300)
@@ -306,6 +320,15 @@ export async function saveAiConfig(values: {
         { configKey: 'llm.base_url', configValue: values.baseUrl },
         { configKey: 'llm.timeout_seconds', configValue: values.timeoutSeconds },
         { configKey: 'llm.api_key', configValue: values.apiKey ?? '' },
+        { configKey: 'platform_write.enabled', configValue: values.platformWriteEnabled },
+        {
+          configKey: 'platform_write.allow_actions',
+          configValue: values.platformWriteAllowActions,
+        },
+        {
+          configKey: 'platform_write.allow_connection_ids',
+          configValue: values.platformWriteAllowConnectionIds,
+        },
       ],
     }),
   })
@@ -1997,6 +2020,151 @@ export async function createOptimizationPackage(
     `/api/v1/diagnoses/${reportId}/optimization-packages`,
     { method: 'POST', body: JSON.stringify(body) },
   )
+}
+
+export interface ProductWritePolicyView {
+  enabled: boolean
+  allowActions: string[]
+  allowConnectionIds: string[] | '*'
+  envKillSwitch: boolean
+  canApply: boolean
+  note: string
+}
+
+export interface ProductWriteRequestView {
+  id: number
+  productId: number
+  connectionId: number
+  actionType: string
+  status: string
+  before: Record<string, unknown>
+  after: Record<string, unknown>
+  contentItemId: number | null
+  adapterName: string
+  mode: 'mock_local'
+  appliedAt: string | null
+  rolledBackAt: string | null
+  createdBy: number | null
+  createdAt: string
+}
+
+export async function fetchProductWritePolicy(): Promise<ProductWritePolicyView> {
+  if (USE_MOCK) {
+    await delay(120)
+    return {
+      enabled: false,
+      allowActions: ['title'],
+      allowConnectionIds: '*',
+      envKillSwitch: false,
+      canApply: false,
+      note: '当前为 Mock 本地镜像写，不会调用真实平台发布接口',
+    }
+  }
+  return request<ProductWritePolicyView>('/api/v1/products/write-policy')
+}
+
+export async function fetchProductWrites(
+  productId: number,
+): Promise<{ policy: ProductWritePolicyView; list: ProductWriteRequestView[] }> {
+  if (USE_MOCK) {
+    await delay(150)
+    return {
+      policy: await fetchProductWritePolicy(),
+      list: [],
+    }
+  }
+  return request(`/api/v1/products/${productId}/writes`)
+}
+
+export async function createProductWritePreview(
+  productId: number,
+  body: {
+    actionType: 'title' | 'main_image' | 'detail'
+    proposedValue?: string
+    contentItemId?: number
+  },
+): Promise<ProductWriteRequestView> {
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      id: 9001,
+      productId,
+      connectionId: 1,
+      actionType: body.actionType,
+      status: 'preview',
+      before: { productName: '旧标题' },
+      after: { productName: body.proposedValue || '新标题' },
+      contentItemId: body.contentItemId ?? null,
+      adapterName: 'mock_write',
+      mode: 'mock_local',
+      appliedAt: null,
+      rolledBackAt: null,
+      createdBy: 1,
+      createdAt: new Date().toISOString(),
+    }
+  }
+  return request(`/api/v1/products/${productId}/writes/preview`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export async function applyProductWrite(
+  productId: number,
+  requestId: number,
+): Promise<ProductWriteRequestView> {
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      id: requestId,
+      productId,
+      connectionId: 1,
+      actionType: 'title',
+      status: 'applied',
+      before: { productName: '旧标题' },
+      after: { productName: '新标题' },
+      contentItemId: null,
+      adapterName: 'mock_write',
+      mode: 'mock_local',
+      appliedAt: new Date().toISOString(),
+      rolledBackAt: null,
+      createdBy: 1,
+      createdAt: new Date().toISOString(),
+    }
+  }
+  return request(`/api/v1/products/${productId}/writes/${requestId}/apply`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
+}
+
+export async function rollbackProductWrite(
+  productId: number,
+  requestId: number,
+): Promise<ProductWriteRequestView> {
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      id: requestId,
+      productId,
+      connectionId: 1,
+      actionType: 'title',
+      status: 'rolled_back',
+      before: { productName: '旧标题' },
+      after: { productName: '新标题' },
+      contentItemId: null,
+      adapterName: 'mock_write',
+      mode: 'mock_local',
+      appliedAt: new Date().toISOString(),
+      rolledBackAt: new Date().toISOString(),
+      createdBy: 1,
+      createdAt: new Date().toISOString(),
+    }
+  }
+  return request(`/api/v1/products/${productId}/writes/${requestId}/rollback`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
 }
 
 export async function fetchProductData(productId: number): Promise<ProductDataView> {

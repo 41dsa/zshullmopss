@@ -41,6 +41,13 @@ export interface AiConfigRuntime {
   timeoutSeconds: number;
 }
 
+export interface PlatformWritePolicy {
+  enabled: boolean;
+  allowActions: string[];
+  allowConnectionIds: string[] | '*';
+  envKillSwitch: boolean;
+}
+
 export interface AuditLogSubjectRefs {
   taskTitle: string | null;
   contentPreview: string | null;
@@ -126,6 +133,39 @@ export class SettingsService {
       baseUrl: (map.get('llm.base_url') || '').trim(),
       apiKey: (map.get('llm.api_key') || '').trim(),
       timeoutSeconds: Number.isFinite(timeoutSeconds) ? timeoutSeconds : 30,
+    };
+  }
+
+  /** Phase 3A：平台写入策略（默认关闭；环境变量可硬熔断） */
+  async getPlatformWritePolicy(): Promise<PlatformWritePolicy> {
+    await this.ensureDefaults();
+    const map = await this.loadPlainMap();
+    const enabledRaw = (map.get('platform_write.enabled') || '0').trim();
+    const actionsRaw = (map.get('platform_write.allow_actions') || 'title').trim();
+    const connectionsRaw = (map.get('platform_write.allow_connection_ids') || '*').trim();
+    const envKill =
+      String(this.configService.get<string>('PLATFORM_WRITE_DISABLED') || '')
+        .trim()
+        .toLowerCase() === '1' ||
+      String(this.configService.get<string>('PLATFORM_WRITE_DISABLED') || '')
+        .trim()
+        .toLowerCase() === 'true';
+
+    const allowActions = actionsRaw
+      .split(',')
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean);
+
+    let allowConnectionIds: string[] | '*' = '*';
+    if (connectionsRaw && connectionsRaw !== '*') {
+      allowConnectionIds = connectionsRaw.split(',').map((item) => item.trim()).filter(Boolean);
+    }
+
+    return {
+      enabled: enabledRaw === '1' || enabledRaw.toLowerCase() === 'true',
+      allowActions,
+      allowConnectionIds,
+      envKillSwitch: envKill,
     };
   }
 
@@ -430,6 +470,39 @@ export class SettingsService {
       }
       const credentialsKey = this.configService.getOrThrow<string>('CREDENTIALS_KEY');
       return encryptCredential(trimmed, credentialsKey);
+    }
+
+    if (key === 'platform_write.enabled') {
+      const value = trimmed === '1' || trimmed.toLowerCase() === 'true' ? '1' : '0';
+      return value;
+    }
+
+    if (key === 'platform_write.allow_actions') {
+      const allowed = new Set(['title', 'main_image', 'detail']);
+      const parts = trimmed
+        .split(',')
+        .map((item) => item.trim().toLowerCase())
+        .filter(Boolean);
+      if (parts.length === 0) {
+        throw new BadRequestException('platform_write.allow_actions 至少一项');
+      }
+      for (const part of parts) {
+        if (!allowed.has(part)) {
+          throw new BadRequestException(`不支持的写入动作: ${part}`);
+        }
+      }
+      return [...new Set(parts)].join(',');
+    }
+
+    if (key === 'platform_write.allow_connection_ids') {
+      if (!trimmed || trimmed === '*') return '*';
+      const parts = trimmed.split(',').map((item) => item.trim()).filter(Boolean);
+      for (const part of parts) {
+        if (!/^\d+$/.test(part)) {
+          throw new BadRequestException('platform_write.allow_connection_ids 须为数字或 *');
+        }
+      }
+      return [...new Set(parts)].join(',');
     }
 
     return trimmed;

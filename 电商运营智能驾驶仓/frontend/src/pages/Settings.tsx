@@ -103,6 +103,9 @@ export default function Settings() {
   const [aiApiKey, setAiApiKey] = useState('')
   const [aiTimeoutSeconds, setAiTimeoutSeconds] = useState('30')
   const [aiHasApiKey, setAiHasApiKey] = useState(false)
+  const [platformWriteEnabled, setPlatformWriteEnabled] = useState('0')
+  const [platformWriteAllowActions, setPlatformWriteAllowActions] = useState('title')
+  const [platformWriteAllowConnectionIds, setPlatformWriteAllowConnectionIds] = useState('*')
   const [aiLoading, setAiLoading] = useState(false)
   const [aiError, setAiError] = useState('')
   const [savingAi, setSavingAi] = useState(false)
@@ -237,6 +240,9 @@ export default function Settings() {
         setAiTimeoutSeconds(result.timeoutSeconds)
         setAiHasApiKey(result.hasApiKey)
         setAiApiKey('')
+        setPlatformWriteEnabled(result.platformWriteEnabled)
+        setPlatformWriteAllowActions(result.platformWriteAllowActions)
+        setPlatformWriteAllowConnectionIds(result.platformWriteAllowConnectionIds)
       } catch (error) {
         if (!cancelled) setAiError(error instanceof Error ? error.message : '加载 AI 配置失败')
       } finally {
@@ -337,12 +343,15 @@ export default function Settings() {
         baseUrl: aiBaseUrl.trim(),
         timeoutSeconds: String(Math.round(timeout)),
         apiKey: aiApiKey,
+        platformWriteEnabled,
+        platformWriteAllowActions: platformWriteAllowActions.trim() || 'title',
+        platformWriteAllowConnectionIds: platformWriteAllowConnectionIds.trim() || '*',
       })
       if (aiApiKey.trim()) {
         setAiHasApiKey(true)
         setAiApiKey('')
       }
-      setSavedTip('AI 配置已保存；Worker 约 30 秒内拉取生效（也可用重启立即生效）')
+      setSavedTip('AI / 平台写入配置已保存；Worker 约 30 秒内拉取 LLM 配置')
     } catch (error) {
       setAiError(error instanceof Error ? error.message : '保存 AI 配置失败')
     } finally {
@@ -889,6 +898,44 @@ export default function Settings() {
                   className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
                   autoComplete="new-password"
                 />
+              </div>
+
+              <div className="border-t border-[#e5e7eb] pt-4 space-y-3">
+                <div>
+                  <h3 className="text-[13px] font-semibold text-[#0f1117]">平台写入（T3-01）</h3>
+                  <p className="text-[11px] text-[#9ca3af] mt-0.5">
+                    默认关闭。开启后仅 Mock 更新本地商品镜像，不调用真实平台写接口。环境变量 PLATFORM_WRITE_DISABLED=1 可硬熔断。
+                  </p>
+                </div>
+                <div>
+                  <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">写入总开关</label>
+                  <select
+                    value={platformWriteEnabled}
+                    onChange={(event) => setPlatformWriteEnabled(event.target.value)}
+                    className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                  >
+                    <option value="0">关闭（默认）</option>
+                    <option value="1">开启（Mock 本地）</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">允许动作</label>
+                  <input
+                    value={platformWriteAllowActions}
+                    onChange={(event) => setPlatformWriteAllowActions(event.target.value)}
+                    placeholder="title,main_image,detail"
+                    className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">允许连接 ID</label>
+                  <input
+                    value={platformWriteAllowConnectionIds}
+                    onChange={(event) => setPlatformWriteAllowConnectionIds(event.target.value)}
+                    placeholder="* 或 1,2"
+                    className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                  />
+                </div>
               </div>
 
               <button

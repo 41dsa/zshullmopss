@@ -1,17 +1,24 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useAuth } from '@/auth/AuthContext'
 import {
+  applyProductWrite,
   createOptimizationPackage,
   createOptimizationPlan,
   createProductDiagnosis,
+  createProductWritePreview,
   createTaskFromDiagnosis,
   fetchProductDetail,
   fetchProductDiagnoses,
+  fetchProductWrites,
   fetchProducts,
   patchDiagnosisReport,
+  rollbackProductWrite,
   type DiagnosisReportView,
   type ProductDetailView,
   type ProductListItemView,
+  type ProductWritePolicyView,
+  type ProductWriteRequestView,
 } from '@/lib/api'
 import { formatCentsToYuan, formatDateTime } from '@/lib/format'
 
@@ -98,19 +105,11 @@ function formatDiagnosisShortTime(iso: string): string {
 
 function DiagnosisBody({
   report,
-  productName,
-  externalProductId,
 }: {
   report: DiagnosisReportView | NonNullable<ProductDetailView['latestDiagnosis']>
-  productName: string
-  externalProductId: string
 }) {
   return (
     <div className="space-y-2 text-[12px] text-[#374151]">
-      <div className="text-[12px] text-[#0f1117] font-medium">
-        {productName}
-        <span className="text-[#9ca3af] font-normal"> · {externalProductId}</span>
-      </div>
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-[11px] font-semibold text-[#dc2626] bg-[#fff1f2] px-1.5 py-0.5 rounded">
           {diagnosisPriorityLabel(report.priority)}
@@ -191,7 +190,16 @@ export default function ProductCenter() {
   const [packageMessage, setPackageMessage] = useState('')
   const [packageError, setPackageError] = useState('')
   const [packageTaskId, setPackageTaskId] = useState<number | null>(null)
+  const [writePolicy, setWritePolicy] = useState<ProductWritePolicyView | null>(null)
+  const [writeList, setWriteList] = useState<ProductWriteRequestView[]>([])
+  const [writeTitleDraft, setWriteTitleDraft] = useState('')
+  const [writeLoading, setWriteLoading] = useState(false)
+  const [writeMessage, setWriteMessage] = useState('')
+  const [writeError, setWriteError] = useState('')
+  const [writeActingId, setWriteActingId] = useState<number | null>(null)
   const reportIdFromQuery = searchParams.get('reportId')
+  const { hasRole } = useAuth()
+  const canApplyWrite = hasRole('ops_lead', 'admin')
 
   const reloadList = useCallback(async () => {
     setListLoading(true)
@@ -235,14 +243,29 @@ export default function ProductCenter() {
     setPackageMessage('')
     setPackageError('')
     setPackageTaskId(null)
+    setWriteMessage('')
+    setWriteError('')
     try {
-      const [result, history] = await Promise.all([
+      const [result, history, writes] = await Promise.all([
         fetchProductDetail(productId),
         fetchProductDiagnoses(productId, 1, 5),
+        fetchProductWrites(productId),
       ])
       setDetail(result)
-      setSelected(result.basicInfo)
       setDiagnosisHistory(history.list)
+      setWritePolicy(writes.policy)
+      setWriteList(writes.list)
+      setWriteTitleDraft(result.basicInfo.productName)
+      setSelected((prev) =>
+        prev && prev.id === result.basicInfo.id
+          ? { ...prev, ...result.basicInfo }
+          : result.basicInfo,
+      )
+      setList((prev) =>
+        prev.map((item) =>
+          item.id === result.basicInfo.id ? { ...item, ...result.basicInfo } : item,
+        ),
+      )
       setActiveDiagnosis(null)
     } catch (error) {
       setDetail(null)
@@ -368,6 +391,88 @@ export default function ProductCenter() {
       setPackageLoading(false)
     }
   }, [activeDiagnosis, detail?.latestDiagnosis, detail?.basicInfo.id, selected?.id])
+
+  const reloadWrites = useCallback(async (productId: number) => {
+    const writes = await fetchProductWrites(productId)
+    setWritePolicy(writes.policy)
+    setWriteList(writes.list)
+  }, [])
+
+  const runWritePreview = useCallback(async () => {
+    const productId = detail?.basicInfo.id ?? selected?.id
+    if (!productId) {
+      setWriteError('请先选择商品')
+      return
+    }
+    const title = writeTitleDraft.trim()
+    if (!title) {
+      setWriteError('请填写拟写入标题')
+      return
+    }
+    setWriteLoading(true)
+    setWriteError('')
+    setWriteMessage('')
+    try {
+      const preview = await createProductWritePreview(productId, {
+        actionType: 'title',
+        proposedValue: title,
+      })
+      setWriteMessage(`预览已创建 · 编号 ${preview.id}（Mock，未写平台）`)
+      await reloadWrites(productId)
+    } catch (error) {
+      setWriteError(error instanceof Error ? error.message : '创建写入预览失败')
+    } finally {
+      setWriteLoading(false)
+    }
+  }, [detail?.basicInfo.id, selected?.id, writeTitleDraft, reloadWrites])
+
+  const runWriteApply = useCallback(
+    async (requestId: number) => {
+      const productId = detail?.basicInfo.id ?? selected?.id
+      if (!productId) return
+      if (!window.confirm(`确认应用写入请求 ${requestId}？仅更新本地商品镜像，不会调用真实平台。`)) {
+        return
+      }
+      setWriteActingId(requestId)
+      setWriteError('')
+      setWriteMessage('')
+      try {
+        const applied = await applyProductWrite(productId, requestId)
+        await loadDetail(productId)
+        await reloadList()
+        setWriteMessage(`已应用 · 编号 ${applied.id}（mock_local）`)
+      } catch (error) {
+        setWriteError(error instanceof Error ? error.message : '应用写入失败')
+      } finally {
+        setWriteActingId(null)
+      }
+    },
+    [detail?.basicInfo.id, selected?.id, loadDetail, reloadList],
+  )
+
+  const runWriteRollback = useCallback(
+    async (requestId: number) => {
+      const productId = detail?.basicInfo.id ?? selected?.id
+      if (!productId) return
+      if (!window.confirm(`确认回滚写入请求 ${requestId}？将恢复应用前的本地镜像。`)) {
+        return
+      }
+      setWriteActingId(requestId)
+      setWriteError('')
+      setWriteMessage('')
+      try {
+        const rolled = await rollbackProductWrite(productId, requestId)
+        await loadDetail(productId)
+        await reloadList()
+        setWriteMessage(`已回滚 · 编号 ${rolled.id}`)
+      } catch (error) {
+        setWriteError(error instanceof Error ? error.message : '回滚失败')
+      } finally {
+        setWriteActingId(null)
+      }
+    },
+    [detail?.basicInfo.id, selected?.id, loadDetail, reloadList],
+  )
 
   const openCorrectForm = useCallback((report: DiagnosisReportView | NonNullable<ProductDetailView['latestDiagnosis']>) => {
     setCorrecting(true)
@@ -829,11 +934,7 @@ export default function ProductCenter() {
                   </div>
                 </div>
               ) : (
-                <DiagnosisBody
-                  report={diagnosisToShow}
-                  productName={basic.productName}
-                  externalProductId={basic.externalProductId}
-                />
+                <DiagnosisBody report={diagnosisToShow} />
               )}
               {diagnosisHistory.length > 0 ? (
                 <div className="mt-3 pt-3 border-t border-[#f3f4f6]">
@@ -852,12 +953,8 @@ export default function ProductCenter() {
                               isActive ? 'border-[#bfdbfe] bg-[#eff6ff]' : 'border-[#f3f4f6]'
                             }`}
                           >
-                            <div className="text-[11px] text-[#0f1117] font-medium leading-relaxed">
-                              {basic.productName}
-                              <span className="text-[#9ca3af] font-normal">
-                                {' '}
-                                · 编码 {basic.externalProductId}
-                              </span>
+                            <div className="text-[12px] text-[#0f1117] font-medium leading-relaxed">
+                              {problemPreview}
                             </div>
                             <div className="mt-0.5 text-[11px] text-[#6b7280] leading-relaxed">
                               {formatDiagnosisShortTime(item.createdAt)}
@@ -865,12 +962,7 @@ export default function ProductCenter() {
                               {diagnosisStatusLabel(item.status)}
                               {' · '}
                               {diagnosisPriorityLabel(item.priority)}
-                            </div>
-                            <div className="flex items-end justify-between gap-2 mt-1">
-                              <div className="text-[11px] text-[#374151] leading-relaxed">
-                                {problemPreview}
-                              </div>
-                              <div className="text-[10px] text-[#9ca3af] shrink-0">编号 {item.id}</div>
+                              <span className="text-[#9ca3af]"> · 编号 {item.id}</span>
                             </div>
                           </button>
                         </li>
@@ -1019,6 +1111,86 @@ export default function ProductCenter() {
                             预期效果：{content.expectedEffect}
                           </div>
                         ) : null}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </ModuleCard>
+
+            <ModuleCard title="受控写入（Mock）">
+              <div className="text-[11px] text-[#9ca3af] mb-2">
+                {writePolicy?.note || '预览 → 主管/管理员应用 → 可回滚；默认总开关关闭'}
+                {writePolicy
+                  ? ` · 开关 ${writePolicy.enabled ? '开' : '关'} · 可应用 ${writePolicy.canApply ? '是' : '否'} · 白名单 ${(writePolicy.allowActions || []).join(',') || '—'}`
+                  : ''}
+                {writePolicy?.envKillSwitch ? ' · 环境硬熔断' : ''}
+              </div>
+              {writeMessage ? (
+                <div className="text-[11px] text-[#059669] mb-2">{writeMessage}</div>
+              ) : null}
+              {writeError ? (
+                <div className="text-[11px] text-[#dc2626] mb-2">{writeError}</div>
+              ) : null}
+              <div className="flex flex-wrap items-end gap-2 mb-3">
+                <label className="flex-1 min-w-[200px]">
+                  <span className="text-[11px] text-[#6b7280] block mb-1">拟写入标题</span>
+                  <input
+                    value={writeTitleDraft}
+                    onChange={(event) => setWriteTitleDraft(event.target.value)}
+                    className="w-full text-[12px] px-2 py-1.5 border border-[#e5e7eb] rounded-md"
+                    placeholder="输入新标题后创建预览"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={writeLoading || !detail?.basicInfo.id}
+                  onClick={() => void runWritePreview()}
+                  className="text-[11px] px-2 py-1.5 rounded-md bg-[#2563eb] text-white hover:bg-[#1d4ed8] disabled:opacity-50"
+                >
+                  {writeLoading ? '预览中…' : '创建标题预览'}
+                </button>
+              </div>
+              {writeList.length === 0 ? (
+                <EmptyBlock text="暂无写入预览；请先生成预览（应用前需在设置开启写入开关）" />
+              ) : (
+                <div className="space-y-2">
+                  {writeList.map((item) => {
+                    const beforeName = String(item.before.productName ?? '—')
+                    const afterName = String(item.after.productName ?? '—')
+                    return (
+                      <div key={item.id} className="border border-[#e5e7eb] rounded-lg p-3 text-[12px] space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-[#0f1117]">
+                            {item.actionType} · {item.status} · 编号 {item.id}
+                          </span>
+                          <span className="text-[11px] text-[#9ca3af]">{formatDateTime(item.createdAt)}</span>
+                        </div>
+                        <div className="text-[#6b7280]">
+                          {beforeName} → {afterName}
+                        </div>
+                        <div className="flex gap-2 pt-1">
+                          {item.status === 'preview' && canApplyWrite ? (
+                            <button
+                              type="button"
+                              disabled={writeActingId === item.id || !writePolicy?.canApply}
+                              onClick={() => void runWriteApply(item.id)}
+                              className="text-[11px] px-2 py-1 rounded-md border border-[#bbf7d0] text-[#166534] bg-[#f0fdf4] disabled:opacity-50"
+                            >
+                              {writeActingId === item.id ? '应用中…' : '应用（Mock）'}
+                            </button>
+                          ) : null}
+                          {item.status === 'applied' && canApplyWrite ? (
+                            <button
+                              type="button"
+                              disabled={writeActingId === item.id}
+                              onClick={() => void runWriteRollback(item.id)}
+                              className="text-[11px] px-2 py-1 rounded-md border border-[#fecaca] text-[#991b1b] bg-[#fff1f2] disabled:opacity-50"
+                            >
+                              {writeActingId === item.id ? '回滚中…' : '回滚'}
+                            </button>
+                          ) : null}
+                        </div>
                       </div>
                     )
                   })}

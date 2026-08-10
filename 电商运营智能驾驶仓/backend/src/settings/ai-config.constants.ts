@@ -36,6 +36,21 @@ export const AI_CONFIG_DEFS: ReadonlyArray<{
     defaultValue: '30',
     description: 'LLM 请求超时秒数',
   },
+  {
+    key: 'platform_write.enabled',
+    defaultValue: '0',
+    description: '平台写入总开关：0 关闭（默认）| 1 开启；仅 Mock 本地镜像',
+  },
+  {
+    key: 'platform_write.allow_actions',
+    defaultValue: 'title',
+    description: '允许的写入动作（逗号分隔）：title,main_image,detail',
+  },
+  {
+    key: 'platform_write.allow_connection_ids',
+    defaultValue: '*',
+    description: '允许写入的连接 ID（逗号分隔）；* 表示全部已启用连接',
+  },
 ];
 
 export const AI_CONFIG_SECRET_KEYS = new Set(

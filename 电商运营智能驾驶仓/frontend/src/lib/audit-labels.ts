@@ -29,6 +29,9 @@ const ACTION_LABELS: Record<string, string> = {
   'product.diagnose.create_task': '诊断结果转任务',
   'product.plan.create': '生成优化方案',
   'product.package.create': '一键生成优化包',
+  'product.write.preview': '商品写入预览',
+  'product.write.apply': '应用商品写入',
+  'product.write.rollback': '回滚商品写入',
   'ai_config.update': '更新 AI 配置',
 }
 
