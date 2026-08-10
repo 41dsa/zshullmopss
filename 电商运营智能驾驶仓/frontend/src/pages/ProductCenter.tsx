@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
+  createOptimizationPackage,
   createOptimizationPlan,
   createProductDiagnosis,
   createTaskFromDiagnosis,
@@ -186,6 +187,10 @@ export default function ProductCenter() {
   const [planLoading, setPlanLoading] = useState(false)
   const [planMessage, setPlanMessage] = useState('')
   const [planError, setPlanError] = useState('')
+  const [packageLoading, setPackageLoading] = useState(false)
+  const [packageMessage, setPackageMessage] = useState('')
+  const [packageError, setPackageError] = useState('')
+  const [packageTaskId, setPackageTaskId] = useState<number | null>(null)
   const reportIdFromQuery = searchParams.get('reportId')
 
   const reloadList = useCallback(async () => {
@@ -227,6 +232,9 @@ export default function ProductCenter() {
     setDiagnoseError('')
     setPlanMessage('')
     setPlanError('')
+    setPackageMessage('')
+    setPackageError('')
+    setPackageTaskId(null)
     try {
       const [result, history] = await Promise.all([
         fetchProductDetail(productId),
@@ -317,6 +325,49 @@ export default function ProductCenter() {
       setPlanLoading(false)
     }
   }, [activeDiagnosis?.id, detail?.latestDiagnosis?.id, detail?.basicInfo.id, selected?.id])
+
+  const runCreatePackage = useCallback(async () => {
+    const report = activeDiagnosis ?? detail?.latestDiagnosis
+    const productId = detail?.basicInfo.id ?? selected?.id
+    if (!report || !productId) {
+      setPackageError('请先生成或选择一条诊断报告')
+      return
+    }
+    if (report.status !== 'succeeded' && report.status !== 'reused') {
+      setPackageError('仅可对可用诊断生成优化包')
+      return
+    }
+    const allowNonHigh = report.priority !== 'high'
+    const confirmLines = [
+      `确认为诊断编号 ${report.id} 一键生成优化包？`,
+      '将生成优化方案，并创建含步骤模板的任务。',
+      '关键改动需人工确认，不会自动修改平台商品。',
+    ]
+    if (allowNonHigh) {
+      confirmLines.push('当前非高优先级，将显式放宽限制后继续。')
+    }
+    if (!window.confirm(confirmLines.join('\n'))) return
+
+    setPackageLoading(true)
+    setPackageError('')
+    setPackageMessage('')
+    setPackageTaskId(null)
+    try {
+      const result = await createOptimizationPackage(report.id, {
+        allowNonHigh: allowNonHigh || undefined,
+      })
+      setPackageMessage(
+        `优化包已生成 · 方案 ${result.planId} · 任务 ${result.taskId} · ${result.stepCount} 步（需确认 ${result.criticalStepCount}）`,
+      )
+      setPackageTaskId(result.taskId)
+      const freshDetail = await fetchProductDetail(productId)
+      setDetail(freshDetail)
+    } catch (error) {
+      setPackageError(error instanceof Error ? error.message : '生成优化包失败')
+    } finally {
+      setPackageLoading(false)
+    }
+  }, [activeDiagnosis, detail?.latestDiagnosis, detail?.basicInfo.id, selected?.id])
 
   const openCorrectForm = useCallback((report: DiagnosisReportView | NonNullable<ProductDetailView['latestDiagnosis']>) => {
     setCorrecting(true)
@@ -662,6 +713,14 @@ export default function ProductCenter() {
                   </button>
                   <button
                     type="button"
+                    disabled={!canCorrectOrCreateTask || packageLoading}
+                    onClick={() => void runCreatePackage()}
+                    className="text-[11px] px-2 py-1 rounded-md border border-[#c4b5fd] text-[#5b21b6] bg-[#f5f3ff] hover:bg-[#ede9fe] disabled:opacity-50"
+                  >
+                    {packageLoading ? '生成中…' : '一键优化包'}
+                  </button>
+                  <button
+                    type="button"
                     disabled={!detail?.basicInfo.id}
                     onClick={() => {
                       const productId = detail?.basicInfo.id
@@ -825,14 +884,24 @@ export default function ProductCenter() {
             <ModuleCard
               title="6. 优化方案"
               action={
-                <button
-                  type="button"
-                  disabled={planLoading || !canCreatePlan}
-                  onClick={() => void runCreatePlan()}
-                  className="text-[11px] px-2 py-1 rounded-md bg-[#2563eb] text-white hover:bg-[#1d4ed8] disabled:opacity-50"
-                >
-                  {planLoading ? '生成中…' : '生成方案'}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={planLoading || packageLoading || !canCreatePlan}
+                    onClick={() => void runCreatePlan()}
+                    className="text-[11px] px-2 py-1 rounded-md bg-[#2563eb] text-white hover:bg-[#1d4ed8] disabled:opacity-50"
+                  >
+                    {planLoading ? '生成中…' : '生成方案'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={planLoading || packageLoading || !canCreatePlan}
+                    onClick={() => void runCreatePackage()}
+                    className="text-[11px] px-2 py-1 rounded-md border border-[#c4b5fd] text-[#5b21b6] bg-[#f5f3ff] hover:bg-[#ede9fe] disabled:opacity-50"
+                  >
+                    {packageLoading ? '生成中…' : '一键优化包'}
+                  </button>
+                </div>
               }
             >
               {planMessage ? (
@@ -840,6 +909,23 @@ export default function ProductCenter() {
               ) : null}
               {planError ? (
                 <div className="text-[11px] text-[#dc2626] mb-2">{planError}</div>
+              ) : null}
+              {packageMessage ? (
+                <div className="text-[11px] text-[#059669] mb-2 flex items-center gap-2 flex-wrap">
+                  <span>{packageMessage}</span>
+                  {packageTaskId != null ? (
+                    <button
+                      type="button"
+                      className="text-[#2563eb] hover:underline"
+                      onClick={() => navigate(`/tasks?taskId=${packageTaskId}`)}
+                    >
+                      查看任务
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              {packageError ? (
+                <div className="text-[11px] text-[#dc2626] mb-2">{packageError}</div>
               ) : null}
               {!canCreatePlan ? (
                 <div className="text-[11px] text-[#9ca3af] mb-2">需先有可用诊断（新生成或沿用近期结果）</div>

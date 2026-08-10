@@ -6,12 +6,14 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { RequestUser } from '../auth/jwt.strategy';
 import { AgentWorkerClient } from '../common/agent/agent-worker.client';
 import { DiagnosisReport } from '../platform/entities/diagnosis-report.entity';
 import { OptimizationPlan } from '../platform/entities/optimization-plan.entity';
 import { ProductOperationLog } from '../platform/entities/product-operation-log.entity';
 import { Product } from '../platform/entities/product.entity';
 import { AuditLog } from '../task/entities/audit-log.entity';
+import { TaskService } from '../task/task.service';
 
 export interface OptimizationPlanView {
   id: number;
@@ -27,6 +29,24 @@ export interface CreateOptimizationPlanResult {
   planId: number;
   plan: OptimizationPlanView;
   llmMode: string | null;
+}
+
+export interface CreateOptimizationPackageResult {
+  planId: number;
+  taskId: number;
+  stepCount: number;
+  criticalStepCount: number;
+  plan: OptimizationPlanView;
+  llmMode: string | null;
+}
+
+interface PlanAction {
+  title: string;
+  detail: string;
+  ownerHint: string;
+  priority: string;
+  requiresConfirm: boolean;
+  stepTemplateCode: string | null;
 }
 
 interface AgentOptimizePayload {
@@ -58,6 +78,7 @@ export class OptimizationPlanService {
     @InjectRepository(AuditLog)
     private readonly auditLogRepository: Repository<AuditLog>,
     private readonly agentWorkerClient: AgentWorkerClient,
+    private readonly taskService: TaskService,
   ) {}
 
   async createFromDiagnosis(
@@ -157,6 +178,119 @@ export class OptimizationPlanService {
     };
   }
 
+  /**
+   * 一键优化包：生成方案 + 按行动项创建任务步骤模板。不写平台。
+   * 默认仅高优诊断；allowNonHigh 可放开。
+   */
+  async createPackageFromDiagnosis(
+    reportId: number,
+    user: RequestUser,
+    body: {
+      assigneeId?: number;
+      dueAt?: string;
+      title?: string;
+      allowNonHigh?: boolean;
+    },
+  ): Promise<CreateOptimizationPackageResult> {
+    const report = await this.diagnosisRepository.findOne({
+      where: { id: String(reportId) },
+    });
+    if (!report) {
+      throw new NotFoundException('诊断报告不存在');
+    }
+    if (!['succeeded', 'reused'].includes(report.status)) {
+      throw new BadRequestException('仅成功或复用的诊断可生成优化包');
+    }
+    if (report.priority !== 'high' && !body.allowNonHigh) {
+      throw new BadRequestException(
+        '一键优化包默认仅支持高优先级诊断；如需继续请传 allowNonHigh=true',
+      );
+    }
+
+    const product = await this.productRepository.findOne({
+      where: { id: report.productId },
+    });
+    if (!product) {
+      throw new NotFoundException('关联商品不存在');
+    }
+
+    const planResult = await this.createFromDiagnosis(reportId, Number(user.id));
+    const actions = extractPlanActions(planResult.plan.planContent);
+    const criticalStepCount = actions.filter((item) => item.requiresConfirm).length;
+
+    const steps: string[] = [
+      '确认优化包范围：核对方案行动项；关键改动不自动写平台，须人工确认后再执行',
+      ...actions.map((action) => formatActionStep(action)),
+    ];
+    if (steps.length === 1) {
+      steps.push('按方案摘要推进并复盘转化/流量核心指标');
+    }
+
+    const summary = String(planResult.plan.planContent.summary ?? '');
+    const description = [
+      `优化包 · 方案编号 ${planResult.planId} · 诊断编号 ${report.id}`,
+      `商品：${product.productName}`,
+      `问题：${report.problem}`,
+      summary ? `方案摘要：${summary}` : null,
+      '说明：本任务为半自动执行包，不会自动修改平台商品。',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const priority = normalizePriority(report.priority);
+    const title = (
+      body.title?.trim() || `【优化包】${planResult.plan.planTitle}`
+    ).slice(0, 256);
+
+    const { taskId } = await this.taskService.createManualTask(user, {
+      title,
+      description,
+      priority,
+      assigneeId: body.assigneeId,
+      dueAt: body.dueAt,
+      steps,
+      productId: Number(report.productId),
+      source: 'ai_suggestion',
+      diagnosisReportId: Number(report.id),
+      optimizationPlanId: planResult.planId,
+    });
+
+    await this.operationLogRepository.save(
+      this.operationLogRepository.create({
+        productId: report.productId,
+        operatorId: String(user.id),
+        actionType: 'product.package.create',
+        actionDetail:
+          `planId=${planResult.planId};taskId=${taskId};steps=${steps.length};critical=${criticalStepCount}`.slice(
+            0,
+            512,
+          ),
+        refId: String(taskId),
+      }),
+    );
+    await this.auditLogRepository.save(
+      this.auditLogRepository.create({
+        userId: String(user.id),
+        action: 'product.package.create',
+        module: 'product',
+        traceId: null,
+        inputSummary: `reportId=${reportId};allowNonHigh=${Boolean(body.allowNonHigh)}`,
+        toolResultSummary: null,
+        outputSummary: `planId=${planResult.planId};taskId=${taskId};steps=${steps.length}`,
+        success: true,
+      }),
+    );
+
+    return {
+      planId: planResult.planId,
+      taskId,
+      stepCount: steps.length,
+      criticalStepCount,
+      plan: planResult.plan,
+      llmMode: planResult.llmMode,
+    };
+  }
+
   async listByProduct(
     productId: number,
     take = 20,
@@ -186,6 +320,50 @@ export function toPlanView(plan: OptimizationPlan): OptimizationPlanView {
   };
 }
 
+function normalizePriority(value: string): 'high' | 'medium' | 'low' {
+  if (value === 'high' || value === 'low') return value;
+  return 'medium';
+}
+
+function extractPlanActions(planContent: Record<string, unknown>): PlanAction[] {
+  const raw = planContent.actions;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
+    .map((item, index) => normalizeAction(item, index));
+}
+
+function normalizeAction(item: Record<string, unknown>, index: number): PlanAction {
+  const title = String(item.title ?? `行动 ${index + 1}`).slice(0, 128);
+  const detail = String(item.detail ?? '').slice(0, 512);
+  const priority = ['high', 'medium', 'low'].includes(String(item.priority))
+    ? String(item.priority)
+    : 'medium';
+  const template = String(item.stepTemplateCode ?? item.templateCode ?? '').trim();
+  const requiresConfirm =
+    item.requiresConfirm === true ||
+    item.requiresConfirm === 'true' ||
+    priority === 'high' ||
+    /标题|主图|价格|调价|详情|上架|下架/.test(`${title}${detail}${template}`);
+  return {
+    title,
+    detail,
+    ownerHint: String(item.ownerHint ?? '运营').slice(0, 64),
+    priority,
+    requiresConfirm,
+    stepTemplateCode: template ? template.slice(0, 64) : null,
+  };
+}
+
+function formatActionStep(action: PlanAction): string {
+  const confirmTag = action.requiresConfirm ? '【需人工确认】' : '';
+  const templateTag = action.stepTemplateCode ? `[${action.stepTemplateCode}] ` : '';
+  return `${confirmTag}${templateTag}${action.title}：${action.detail || '按方案执行'}`.slice(
+    0,
+    512,
+  );
+}
+
 function normalizePlanContent(
   plan: NonNullable<AgentOptimizePayload['plan']>,
   fallbackSuggestions: string[],
@@ -193,14 +371,7 @@ function normalizePlanContent(
   const actions = Array.isArray(plan.actions)
     ? plan.actions
         .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
-        .map((item, index) => ({
-          title: String(item.title ?? `行动 ${index + 1}`).slice(0, 128),
-          detail: String(item.detail ?? '').slice(0, 512),
-          ownerHint: String(item.ownerHint ?? '运营').slice(0, 64),
-          priority: ['high', 'medium', 'low'].includes(String(item.priority))
-            ? String(item.priority)
-            : 'medium',
-        }))
+        .map((item, index) => normalizeAction(item, index))
     : [];
 
   return {
@@ -208,12 +379,17 @@ function normalizePlanContent(
     actions:
       actions.length > 0
         ? actions
-        : fallbackSuggestions.map((suggestion, index) => ({
-            title: `行动 ${index + 1}`,
-            detail: suggestion,
-            ownerHint: '运营',
-            priority: index === 0 ? 'high' : 'medium',
-          })),
+        : fallbackSuggestions.map((suggestion, index) =>
+            normalizeAction(
+              {
+                title: `行动 ${index + 1}`,
+                detail: suggestion,
+                ownerHint: '运营',
+                priority: index === 0 ? 'high' : 'medium',
+              },
+              index,
+            ),
+          ),
     expectedEffect: String(plan.expectedEffect ?? ''),
     sourceSuggestions: Array.isArray(plan.sourceSuggestions)
       ? plan.sourceSuggestions.map((item) => String(item))
@@ -238,12 +414,17 @@ function buildFallbackPlan(
     planTitle: `${productName} 优化方案`,
     planContent: {
       summary: `针对「${diagnosis.problem.slice(0, 80)}」的模板方案（Agent 不可用时回退）。`,
-      actions: suggestions.map((suggestion, index) => ({
-        title: `行动 ${index + 1}`,
-        detail: suggestion,
-        ownerHint: '运营',
-        priority: index === 0 ? diagnosis.priority || 'medium' : 'medium',
-      })),
+      actions: suggestions.map((suggestion, index) =>
+        normalizeAction(
+          {
+            title: `行动 ${index + 1}`,
+            detail: suggestion,
+            ownerHint: '运营',
+            priority: index === 0 ? diagnosis.priority || 'medium' : 'medium',
+          },
+          index,
+        ),
+      ),
       expectedEffect: '落地诊断建议并跟踪转化/流量核心指标',
       sourceSuggestions: suggestions,
     },

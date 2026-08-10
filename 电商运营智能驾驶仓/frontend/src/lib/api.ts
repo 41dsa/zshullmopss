@@ -756,6 +756,7 @@ export interface OpsTaskView {
   productId: number | null
   diagnosisReportId: number | null
   aiSessionId: number | null
+  optimizationPlanId: number | null
   approverId: number | null
   rejectReason: string | null
   reviewEnteredAt: string | null
@@ -788,6 +789,7 @@ const MOCK_TODAY_TASKS: OpsTaskView[] = [
     productId: null,
     diagnosisReportId: null,
     aiSessionId: null,
+    optimizationPlanId: null,
     ...EMPTY_APPROVAL_FIELDS,
     steps: [
       { id: 1, taskId: 1, stepOrder: 1, stepContent: '抽检 3 条文案质量', isDone: false },
@@ -807,6 +809,7 @@ const MOCK_TODAY_TASKS: OpsTaskView[] = [
     productId: null,
     diagnosisReportId: null,
     aiSessionId: null,
+    optimizationPlanId: null,
     ...EMPTY_APPROVAL_FIELDS,
     steps: [
       { id: 3, taskId: 2, stepOrder: 1, stepContent: '导出近 7 日价差', isDone: true },
@@ -856,6 +859,7 @@ export async function fetchTasks(params?: {
         productId: null,
         diagnosisReportId: null,
         aiSessionId: null,
+        optimizationPlanId: null,
         ...EMPTY_APPROVAL_FIELDS,
         steps: [],
       },
@@ -872,6 +876,7 @@ export async function fetchTasks(params?: {
         productId: null,
         diagnosisReportId: null,
         aiSessionId: null,
+        optimizationPlanId: null,
         ...EMPTY_APPROVAL_FIELDS,
         approvalStep: 1,
         approvals: [
@@ -1955,6 +1960,42 @@ export async function createOptimizationPlan(
   return request<CreateOptimizationPlanResult>(
     `/api/v1/diagnoses/${reportId}/optimization-plans`,
     { method: 'POST', body: JSON.stringify({}) },
+  )
+}
+
+export interface CreateOptimizationPackageResult {
+  planId: number
+  taskId: number
+  stepCount: number
+  criticalStepCount: number
+  plan: OptimizationPlanView
+  llmMode: string | null
+}
+
+export async function createOptimizationPackage(
+  reportId: number,
+  body: {
+    assigneeId?: number
+    dueAt?: string
+    title?: string
+    allowNonHigh?: boolean
+  } = {},
+): Promise<CreateOptimizationPackageResult> {
+  if (USE_MOCK) {
+    await delay(400)
+    const planResult = await createOptimizationPlan(reportId)
+    return {
+      planId: planResult.planId,
+      taskId: 8801,
+      stepCount: 3,
+      criticalStepCount: 1,
+      plan: planResult.plan,
+      llmMode: planResult.llmMode,
+    }
+  }
+  return request<CreateOptimizationPackageResult>(
+    `/api/v1/diagnoses/${reportId}/optimization-packages`,
+    { method: 'POST', body: JSON.stringify(body) },
   )
 }
 

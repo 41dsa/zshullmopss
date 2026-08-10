@@ -10,6 +10,7 @@ import {
 import { RequestUser } from '../auth/jwt.strategy';
 import { CurrentUser } from '../common/auth/current-user.decorator';
 import { Roles } from '../common/auth/roles.decorator';
+import { CreateOptimizationPackageDto } from './dto/create-optimization-package.dto';
 import { CreateTaskFromDiagnosisDto } from './dto/create-task-from-diagnosis.dto';
 import { PatchDiagnosisDto } from './dto/patch-diagnosis.dto';
 import { DiagnosisService } from './diagnosis.service';
@@ -55,5 +56,16 @@ export class DiagnosisController {
     @CurrentUser() user: RequestUser,
   ) {
     return this.optimizationPlanService.createFromDiagnosis(reportId, Number(user.id));
+  }
+
+  /** 一键优化包：方案 + 任务步骤模板（不写平台） */
+  @Post(':reportId/optimization-packages')
+  @Roles('operator', 'ops_lead', 'admin')
+  createOptimizationPackage(
+    @Param('reportId', ParseIntPipe) reportId: number,
+    @CurrentUser() user: RequestUser,
+    @Body() body: CreateOptimizationPackageDto,
+  ) {
+    return this.optimizationPlanService.createPackageFromDiagnosis(reportId, user, body);
   }
 }

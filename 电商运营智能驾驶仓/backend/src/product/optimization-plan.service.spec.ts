@@ -7,6 +7,7 @@ import { OptimizationPlan } from '../platform/entities/optimization-plan.entity'
 import { ProductOperationLog } from '../platform/entities/product-operation-log.entity';
 import { Product } from '../platform/entities/product.entity';
 import { AuditLog } from '../task/entities/audit-log.entity';
+import { TaskService } from '../task/task.service';
 import { OptimizationPlanService } from './optimization-plan.service';
 
 describe('OptimizationPlanService', () => {
@@ -32,6 +33,9 @@ describe('OptimizationPlanService', () => {
   const agentWorkerClient = {
     invoke: jest.fn<(...args: unknown[]) => Promise<unknown>>(),
   };
+  const taskService = {
+    createManualTask: jest.fn<(...args: unknown[]) => Promise<{ taskId: number }>>(),
+  };
 
   let service: OptimizationPlanService;
 
@@ -44,6 +48,7 @@ describe('OptimizationPlanService', () => {
       operationLogRepository as unknown as Repository<ProductOperationLog>,
       auditLogRepository as unknown as Repository<AuditLog>,
       agentWorkerClient as unknown as AgentWorkerClient,
+      taskService as unknown as TaskService,
     );
   });
 
@@ -157,6 +162,101 @@ describe('OptimizationPlanService', () => {
       expect.arrayContaining([
         expect.objectContaining({ detail: '改标题' }),
       ]),
+    );
+  });
+
+  it('rejects package for non-high priority without allowNonHigh', async () => {
+    diagnosisRepository.findOne.mockResolvedValue({
+      id: '11',
+      productId: '9',
+      status: 'succeeded',
+      problem: '转化偏低',
+      reasonJson: [],
+      suggestionsJson: [],
+      priority: 'medium',
+      evidenceJson: null,
+    } as unknown as DiagnosisReport);
+    await expect(
+      service.createPackageFromDiagnosis(
+        11,
+        { id: 3, username: 'op', roleCodes: ['operator'] } as never,
+        {},
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(taskService.createManualTask).not.toHaveBeenCalled();
+  });
+
+  it('creates package with plan and task steps for high priority', async () => {
+    const report = {
+      id: '11',
+      productId: '9',
+      status: 'succeeded',
+      problem: '转化偏低',
+      reasonJson: ['卖点弱'],
+      suggestionsJson: ['改主图'],
+      priority: 'high',
+      evidenceJson: [],
+    } as unknown as DiagnosisReport;
+    diagnosisRepository.findOne.mockResolvedValue(report);
+    productRepository.findOne.mockResolvedValue({
+      id: '9',
+      productName: '智能保温杯',
+    } as unknown as Product);
+    agentWorkerClient.invoke.mockResolvedValue({
+      status: 'ok',
+      llm: { mode: 'mock' },
+      plan: {
+        planTitle: '智能保温杯 优化方案',
+        summary: '提升转化',
+        actions: [
+          {
+            title: '优化主图',
+            detail: '突出卖点',
+            ownerHint: '运营',
+            priority: 'high',
+            requiresConfirm: true,
+            stepTemplateCode: 'main_image',
+          },
+          {
+            title: '复盘转化',
+            detail: '对比上周',
+            ownerHint: '运营',
+            priority: 'low',
+          },
+        ],
+        expectedEffect: '转化提升',
+        sourceSuggestions: ['改主图'],
+      },
+    });
+    planRepository.save.mockImplementation(async (row) => ({
+      ...(row as OptimizationPlan),
+      id: '77',
+      createdAt: new Date('2026-08-10T06:20:00.000Z'),
+    }));
+    taskService.createManualTask.mockResolvedValue({ taskId: 901 });
+
+    const result = await service.createPackageFromDiagnosis(
+      11,
+      { id: 3, username: 'op', roleCodes: ['operator'] } as never,
+      {},
+    );
+
+    expect(result.planId).toBe(77);
+    expect(result.taskId).toBe(901);
+    expect(result.stepCount).toBeGreaterThanOrEqual(2);
+    expect(result.criticalStepCount).toBeGreaterThanOrEqual(1);
+    expect(taskService.createManualTask).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        optimizationPlanId: 77,
+        diagnosisReportId: 11,
+        productId: 9,
+        source: 'ai_suggestion',
+        steps: expect.arrayContaining([
+          expect.stringContaining('不自动写平台'),
+          expect.stringContaining('【需人工确认】'),
+        ]),
+      }),
     );
   });
 });

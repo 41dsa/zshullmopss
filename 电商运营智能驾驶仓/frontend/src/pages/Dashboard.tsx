@@ -5,6 +5,7 @@ import {
   Tooltip, ResponsiveContainer
 } from 'recharts'
 import {
+  createOptimizationPackage,
   fetchDashboardOverview,
   fetchDiagnosisHighlights,
   fetchPlatformConnectionOptions,
@@ -191,6 +192,8 @@ export default function Dashboard() {
     generated: false,
     llmMode: null,
   })
+  const [packageCreatingReportId, setPackageCreatingReportId] = useState<number | null>(null)
+  const [packageCreateError, setPackageCreateError] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -289,6 +292,29 @@ export default function Dashboard() {
 
   const openDiagnosisDetail = (item: DiagnosisHighlightView) => {
     navigate(`/products?productId=${item.productId}&reportId=${item.reportId}`)
+  }
+
+  const runCreatePackageFromHighlight = async (item: DiagnosisHighlightView) => {
+    const allowNonHigh = item.priority !== 'high'
+    const lines = [
+      `确认为「${item.productName}」诊断编号 ${item.reportId} 一键生成优化包？`,
+      '将生成方案并创建任务步骤；关键改动需人工确认，不写平台。',
+    ]
+    if (allowNonHigh) lines.push('当前非高优先级，将显式放宽限制后继续。')
+    if (!window.confirm(lines.join('\n'))) return
+
+    setPackageCreatingReportId(item.reportId)
+    setPackageCreateError('')
+    try {
+      const result = await createOptimizationPackage(item.reportId, {
+        allowNonHigh: allowNonHigh || undefined,
+      })
+      navigate(`/tasks?taskId=${result.taskId}`)
+    } catch (error) {
+      setPackageCreateError(error instanceof Error ? error.message : '生成优化包失败')
+    } finally {
+      setPackageCreatingReportId(null)
+    }
   }
 
   const openTaskDetail = (taskId: number) => {
@@ -435,7 +461,11 @@ export default function Dashboard() {
                 暂无高优先级诊断。请先同步商品，再点「重新诊断」；需启动 agent-worker。
               </div>
             ) : (
-              highlights.map((item) => (
+              <>
+              {packageCreateError ? (
+                <div className="text-[12px] text-[#dc2626] mb-2">{packageCreateError}</div>
+              ) : null}
+              {highlights.map((item) => (
                 <div key={item.reportId} className="p-4 rounded-lg border bg-[#fffbeb] border-[#fde68a]">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex-1 min-w-0">
@@ -459,17 +489,28 @@ export default function Dashboard() {
                         原因：{item.reasonSummary || '—'}。建议：{item.suggestionSummary || '—'}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => openDiagnosisDetail(item)}
-                      className="shrink-0 text-[11px] font-semibold px-3 py-1.5 rounded-md border transition-all hover:opacity-80 whitespace-nowrap"
-                      style={{ color: '#f59e0b', borderColor: '#f59e0b', background: 'white' }}
-                    >
-                      查看分析 →
-                    </button>
+                    <div className="shrink-0 flex flex-col gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openDiagnosisDetail(item)}
+                        className="text-[11px] font-semibold px-3 py-1.5 rounded-md border transition-all hover:opacity-80 whitespace-nowrap"
+                        style={{ color: '#f59e0b', borderColor: '#f59e0b', background: 'white' }}
+                      >
+                        查看分析 →
+                      </button>
+                      <button
+                        type="button"
+                        disabled={packageCreatingReportId === item.reportId}
+                        onClick={() => void runCreatePackageFromHighlight(item)}
+                        className="text-[11px] font-semibold px-3 py-1.5 rounded-md border border-[#c4b5fd] text-[#5b21b6] bg-white hover:bg-[#f5f3ff] disabled:opacity-50 whitespace-nowrap"
+                      >
+                        {packageCreatingReportId === item.reportId ? '生成中…' : '一键优化包'}
+                      </button>
+                    </div>
                   </div>
                 </div>
-              ))
+              ))}
+              </>
             )}
           </div>
         </div>

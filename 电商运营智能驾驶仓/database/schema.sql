@@ -271,6 +271,7 @@ CREATE TABLE IF NOT EXISTS ops_task (
   product_id           bigint REFERENCES product (id),
   diagnosis_report_id  bigint REFERENCES diagnosis_report (id),
   ai_session_id        bigint REFERENCES ai_session (id),
+  optimization_plan_id bigint REFERENCES optimization_plan (id),
   remind_sent          boolean      NOT NULL DEFAULT false,
   approver_id          bigint REFERENCES sys_user (id),
   review_entered_at    timestamptz,
@@ -283,6 +284,7 @@ CREATE TABLE IF NOT EXISTS ops_task (
 CREATE INDEX IF NOT EXISTS idx_task_status_due ON ops_task (status, due_at);
 CREATE INDEX IF NOT EXISTS idx_task_assignee_status ON ops_task (assignee_id, status);
 CREATE INDEX IF NOT EXISTS idx_task_source ON ops_task (source);
+CREATE INDEX IF NOT EXISTS idx_task_optimization_plan ON ops_task (optimization_plan_id);
 CREATE INDEX IF NOT EXISTS idx_task_due_remind ON ops_task (due_at) WHERE remind_sent = false AND status <> 'done';
 CREATE INDEX IF NOT EXISTS idx_task_review_entered ON ops_task (status, review_entered_at)
   WHERE status = 'pending_review';

@@ -13,8 +13,9 @@ from app.tools.nest_client import fetch_product
 OPTIMIZE_SYSTEM = (
     "你是电商运营优化方案助手。只输出一个 JSON 对象，不要 Markdown，不要额外说明。"
     "字段：planTitle(string), summary(string), "
-    "actions(array of {title,detail,ownerHint,priority}), expectedEffect(string)。"
+    "actions(array of {title,detail,ownerHint,priority,requiresConfirm,stepTemplateCode}), expectedEffect(string)。"
     "priority 仅允许 high|medium|low；actions 至少 1 条，建议 2～5 条。"
+    "涉及标题/主图/价格/详情等平台改动时 requiresConfirm=true，并尽量给 stepTemplateCode（如 title/main_image/price/detail）。"
 )
 
 
@@ -88,12 +89,16 @@ def _mock_plan(product: dict[str, Any], diagnosis: dict[str, Any]) -> dict[str, 
     actions: list[dict[str, str]] = []
     if suggestions:
         for index, suggestion in enumerate(suggestions[:5], start=1):
+            title = f"行动 {index}"
+            template, needs_confirm = _infer_template(suggestion)
             actions.append(
                 {
-                    "title": f"行动 {index}",
+                    "title": title,
                     "detail": suggestion,
                     "ownerHint": "运营",
                     "priority": priority if index == 1 else "medium",
+                    "requiresConfirm": "true" if needs_confirm else "false",
+                    "stepTemplateCode": template,
                 }
             )
     else:
@@ -103,12 +108,16 @@ def _mock_plan(product: dict[str, Any], diagnosis: dict[str, Any]) -> dict[str, 
                 "detail": "对照近 7 日销售/流量/转化，确认问题是否仍成立",
                 "ownerHint": "运营",
                 "priority": "high",
+                "requiresConfirm": "false",
+                "stepTemplateCode": "review",
             },
             {
                 "title": "制定一周优化动作",
                 "detail": "围绕主图、标题、促销择一优先落地并复盘",
                 "ownerHint": "运营",
                 "priority": "medium",
+                "requiresConfirm": "true",
+                "stepTemplateCode": "main_image",
             },
         ]
 
@@ -159,6 +168,8 @@ def _parse_plan_json(content: str) -> dict[str, Any] | None:
                     "detail": detail or title,
                     "ownerHint": str(item.get("ownerHint") or "运营").strip() or "运营",
                     "priority": _normalize_priority(item.get("priority")),
+                    "requiresConfirm": "true" if _as_bool(item.get("requiresConfirm")) or _needs_confirm(f"{title}{detail}") else "false",
+                    "stepTemplateCode": str(item.get("stepTemplateCode") or _infer_template(f"{title}{detail}")[0] or "").strip(),
                 }
             )
 
@@ -180,6 +191,29 @@ def _as_str_list(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
     return [str(item).strip() for item in value if str(item).strip()]
+
+
+def _as_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in {"1", "true", "yes", "y"}
+
+
+def _needs_confirm(text: str) -> bool:
+    return bool(re.search(r"标题|主图|价格|调价|详情|上架|下架", text or ""))
+
+
+def _infer_template(text: str) -> tuple[str, bool]:
+    lower = text or ""
+    if re.search(r"主图", lower):
+        return "main_image", True
+    if re.search(r"标题", lower):
+        return "title", True
+    if re.search(r"价格|调价", lower):
+        return "price", True
+    if re.search(r"详情", lower):
+        return "detail", True
+    return "", _needs_confirm(lower)
 
 
 def _normalize_priority(value: Any) -> str:

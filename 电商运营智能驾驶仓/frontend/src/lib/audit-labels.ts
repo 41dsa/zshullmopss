@@ -28,6 +28,7 @@ const ACTION_LABELS: Record<string, string> = {
   'product.diagnose.patch': '更新诊断报告',
   'product.diagnose.create_task': '诊断结果转任务',
   'product.plan.create': '生成优化方案',
+  'product.package.create': '一键生成优化包',
   'ai_config.update': '更新 AI 配置',
 }
 

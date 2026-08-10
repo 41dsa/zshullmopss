@@ -54,6 +54,7 @@ export interface OpsTaskView {
   productId: number | null;
   diagnosisReportId: number | null;
   aiSessionId: number | null;
+  optimizationPlanId: number | null;
   approverId: number | null;
   rejectReason: string | null;
   reviewEnteredAt: string | null;
@@ -211,6 +212,8 @@ export class TaskService {
       diagnosisReportId?: number;
       /** 助手会话转任务时关联 ai_session */
       aiSessionId?: number;
+      /** 优化包关联方案 */
+      optimizationPlanId?: number;
     },
   ): Promise<{ taskId: number }> {
     assertCanAccessTasks(user);
@@ -248,6 +251,8 @@ export class TaskService {
           diagnosisReportId:
             body.diagnosisReportId != null ? String(body.diagnosisReportId) : null,
           aiSessionId: body.aiSessionId != null ? String(body.aiSessionId) : null,
+          optimizationPlanId:
+            body.optimizationPlanId != null ? String(body.optimizationPlanId) : null,
           approverId: body.approverId != null ? String(body.approverId) : null,
           remindSent: false,
           approvalStep: 0,
@@ -656,6 +661,8 @@ function toTaskView(task: OpsTask, approvals: OpsTaskApproval[] = []): OpsTaskVi
     diagnosisReportId:
       task.diagnosisReportId == null ? null : Number(task.diagnosisReportId),
     aiSessionId: task.aiSessionId == null ? null : Number(task.aiSessionId),
+    optimizationPlanId:
+      task.optimizationPlanId == null ? null : Number(task.optimizationPlanId),
     approverId: task.approverId == null ? null : Number(task.approverId),
     rejectReason: task.rejectReason ?? null,
     reviewEnteredAt: task.reviewEnteredAt ? task.reviewEnteredAt.toISOString() : null,

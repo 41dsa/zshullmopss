@@ -42,6 +42,9 @@ export class OpsTask {
   @Column({ name: 'ai_session_id', type: 'bigint', nullable: true })
   aiSessionId!: string | null;
 
+  @Column({ name: 'optimization_plan_id', type: 'bigint', nullable: true })
+  optimizationPlanId!: string | null;
+
   @Column({ name: 'remind_sent', type: 'boolean', default: false })
   remindSent!: boolean;
 
