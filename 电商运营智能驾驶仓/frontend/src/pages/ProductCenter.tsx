@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
+  createOptimizationPlan,
   createProductDiagnosis,
   fetchProductDetail,
   fetchProductDiagnoses,
@@ -169,6 +170,9 @@ export default function ProductCenter() {
   const [diagnoseError, setDiagnoseError] = useState('')
   const [activeDiagnosis, setActiveDiagnosis] = useState<DiagnosisReportView | null>(null)
   const [diagnosisHistory, setDiagnosisHistory] = useState<DiagnosisReportView[]>([])
+  const [planLoading, setPlanLoading] = useState(false)
+  const [planMessage, setPlanMessage] = useState('')
+  const [planError, setPlanError] = useState('')
   const reportIdFromQuery = searchParams.get('reportId')
 
   const reloadList = useCallback(async () => {
@@ -208,6 +212,8 @@ export default function ProductCenter() {
     setDetailError('')
     setDiagnoseMessage('')
     setDiagnoseError('')
+    setPlanMessage('')
+    setPlanError('')
     try {
       const [result, history] = await Promise.all([
         fetchProductDetail(productId),
@@ -273,9 +279,38 @@ export default function ProductCenter() {
     [detail?.basicInfo.id, selected?.id],
   )
 
+  const runCreatePlan = useCallback(async () => {
+    const reportId = activeDiagnosis?.id ?? detail?.latestDiagnosis?.id
+    const productId = detail?.basicInfo.id ?? selected?.id
+    if (!reportId || !productId) {
+      setPlanError('请先生成或选择一条诊断报告')
+      return
+    }
+    setPlanLoading(true)
+    setPlanError('')
+    setPlanMessage('')
+    try {
+      const result = await createOptimizationPlan(reportId)
+      setPlanMessage(
+        result.llmMode === 'template_fallback'
+          ? `方案已生成（模板回退）· 编号 ${result.planId}`
+          : `方案已生成 · 编号 ${result.planId}`,
+      )
+      const freshDetail = await fetchProductDetail(productId)
+      setDetail(freshDetail)
+    } catch (error) {
+      setPlanError(error instanceof Error ? error.message : '生成方案失败')
+    } finally {
+      setPlanLoading(false)
+    }
+  }, [activeDiagnosis?.id, detail?.latestDiagnosis?.id, detail?.basicInfo.id, selected?.id])
+
   const basic = detail?.basicInfo ?? selected
   const selectedStatus = scoreStatus(basic?.aiScore ?? null)
   const diagnosisToShow = activeDiagnosis ?? detail?.latestDiagnosis ?? null
+  const canCreatePlan =
+    diagnosisToShow != null &&
+    (diagnosisToShow.status === 'succeeded' || diagnosisToShow.status === 'reused')
 
   return (
     <div className="space-y-4 max-w-[1400px]">
@@ -565,19 +600,102 @@ export default function ProductCenter() {
               ) : null}
             </ModuleCard>
 
-            <ModuleCard title="6. 优化方案">
+            <ModuleCard
+              title="6. 优化方案"
+              action={
+                <button
+                  type="button"
+                  disabled={planLoading || !canCreatePlan}
+                  onClick={() => void runCreatePlan()}
+                  className="text-[11px] px-2 py-1 rounded-md bg-[#2563eb] text-white hover:bg-[#1d4ed8] disabled:opacity-50"
+                >
+                  {planLoading ? '生成中…' : '生成方案'}
+                </button>
+              }
+            >
+              {planMessage ? (
+                <div className="text-[11px] text-[#059669] mb-2">{planMessage}</div>
+              ) : null}
+              {planError ? (
+                <div className="text-[11px] text-[#dc2626] mb-2">{planError}</div>
+              ) : null}
+              {!canCreatePlan ? (
+                <div className="text-[11px] text-[#9ca3af] mb-2">需先有可用诊断（新生成或沿用近期结果）</div>
+              ) : (
+                <div className="text-[11px] text-[#9ca3af] mb-2">
+                  将基于诊断编号 {diagnosisToShow?.id} 生成方案
+                </div>
+              )}
               {detail.optimizationPlans.length === 0 ? (
-                <EmptyBlock text="暂无优化方案" />
+                <EmptyBlock text="暂无优化方案，点击「生成方案」预览" />
               ) : (
                 <div className="space-y-2">
-                  {detail.optimizationPlans.map((plan) => (
-                    <div key={plan.id} className="border border-[#e5e7eb] rounded-lg p-3">
-                      <div className="text-[12px] font-medium text-[#0f1117]">{plan.planTitle}</div>
-                      <div className="text-[11px] text-[#9ca3af] mt-1">
-                        关联诊断 #{plan.diagnosisReportId} · {formatDateTime(plan.createdAt)}
+                  {detail.optimizationPlans.map((plan) => {
+                    const content =
+                      plan.planContent && typeof plan.planContent === 'object' && !Array.isArray(plan.planContent)
+                        ? (plan.planContent as {
+                            summary?: string
+                            expectedEffect?: string
+                            actions?: Array<{
+                              title?: string
+                              detail?: string
+                              ownerHint?: string
+                              priority?: string
+                            }>
+                          })
+                        : null
+                    const actions = Array.isArray(content?.actions) ? content.actions : []
+                    return (
+                      <div key={plan.id} className="border border-[#e5e7eb] rounded-lg p-3 space-y-2">
+                        <div className="text-[12px] font-medium text-[#0f1117]">{plan.planTitle}</div>
+                        <div className="text-[11px] text-[#9ca3af]">
+                          关联诊断编号 {plan.diagnosisReportId} · {formatDateTime(plan.createdAt)}
+                        </div>
+                        {content?.summary ? (
+                          <p className="text-[12px] text-[#374151] leading-relaxed">{content.summary}</p>
+                        ) : null}
+                        {actions.length > 0 ? (
+                          <div>
+                            <div className="text-[11px] text-[#9ca3af] mb-1">行动项</div>
+                            <ul className="space-y-1.5">
+                              {actions.map((action, index) => (
+                                <li
+                                  key={`${plan.id}-${index}-${action.title ?? ''}`}
+                                  className="text-[12px] text-[#374151]"
+                                >
+                                  <span className="font-medium">
+                                    {action.title || `行动 ${index + 1}`}
+                                  </span>
+                                  {action.priority ? (
+                                    <span className="text-[11px] text-[#9ca3af]">
+                                      {' '}
+                                      · {diagnosisPriorityLabel(action.priority)}
+                                    </span>
+                                  ) : null}
+                                  {action.ownerHint ? (
+                                    <span className="text-[11px] text-[#9ca3af]">
+                                      {' '}
+                                      · 建议负责人 {action.ownerHint}
+                                    </span>
+                                  ) : null}
+                                  {action.detail ? (
+                                    <div className="text-[11px] text-[#6b7280] mt-0.5 leading-relaxed">
+                                      {action.detail}
+                                    </div>
+                                  ) : null}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
+                        {content?.expectedEffect ? (
+                          <div className="text-[11px] text-[#6b7280]">
+                            预期效果：{content.expectedEffect}
+                          </div>
+                        ) : null}
                       </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </ModuleCard>

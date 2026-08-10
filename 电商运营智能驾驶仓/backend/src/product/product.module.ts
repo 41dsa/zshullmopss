@@ -9,6 +9,7 @@ import { Product } from '../platform/entities/product.entity';
 import { AuditLog } from '../task/entities/audit-log.entity';
 import { DiagnosisController } from './diagnosis.controller';
 import { DiagnosisService } from './diagnosis.service';
+import { OptimizationPlanService } from './optimization-plan.service';
 import { ProductController } from './product.controller';
 import { ProductService } from './product.service';
 
@@ -25,7 +26,7 @@ import { ProductService } from './product.service';
     ]),
   ],
   controllers: [ProductController, DiagnosisController],
-  providers: [ProductService, DiagnosisService],
-  exports: [ProductService, DiagnosisService],
+  providers: [ProductService, DiagnosisService, OptimizationPlanService],
+  exports: [ProductService, DiagnosisService, OptimizationPlanService],
 })
 export class ProductModule {}

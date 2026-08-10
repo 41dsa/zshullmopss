@@ -1103,6 +1103,66 @@ export async function fetchDiagnosisReport(reportId: number): Promise<DiagnosisR
   return request<DiagnosisReportView>(`/api/v1/diagnoses/${reportId}`)
 }
 
+export interface OptimizationPlanView {
+  id: number
+  diagnosisReportId: number
+  productId: number
+  planTitle: string
+  planContent: {
+    summary?: string
+    actions?: Array<{
+      title?: string
+      detail?: string
+      ownerHint?: string
+      priority?: string
+    }>
+    expectedEffect?: string
+    sourceSuggestions?: string[]
+    [key: string]: unknown
+  }
+  createdBy?: number | null
+  createdAt: string
+}
+
+export interface CreateOptimizationPlanResult {
+  planId: number
+  plan: OptimizationPlanView
+  llmMode: string | null
+}
+
+export async function createOptimizationPlan(
+  reportId: number,
+): Promise<CreateOptimizationPlanResult> {
+  if (USE_MOCK) {
+    await delay(350)
+    const plan: OptimizationPlanView = {
+      id: 7001,
+      diagnosisReportId: reportId,
+      productId: 1,
+      planTitle: '模拟优化方案',
+      planContent: {
+        summary: '基于诊断建议生成的模拟方案',
+        actions: [
+          {
+            title: '优化主图',
+            detail: '突出核心卖点',
+            ownerHint: '运营',
+            priority: 'high',
+          },
+        ],
+        expectedEffect: '转化率提升',
+      },
+      createdBy: 1,
+      createdAt: new Date().toISOString(),
+    }
+    return { planId: plan.id, plan, llmMode: 'mock' }
+  }
+  return request<CreateOptimizationPlanResult>(
+    `/api/v1/diagnoses/${reportId}/optimization-plans`,
+    { method: 'POST', body: JSON.stringify({}) },
+  )
+}
+
 export async function fetchProductData(productId: number): Promise<ProductDataView> {
   if (USE_MOCK) {
     await delay(200)

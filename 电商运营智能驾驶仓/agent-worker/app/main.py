@@ -2,6 +2,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from app.agents.product_diagnose import diagnose_product
+from app.agents.product_optimize import optimize_from_diagnosis
 from app.config import get_settings
 from app.llm.client import LlmClient
 from app.orchestrator import Orchestrator
@@ -61,6 +62,22 @@ async def diagnose(body: ScaffoldRequest) -> dict:
             "message": str(exc),
             "sceneCode": "diagnose",
             "productId": int(product_id),
+        }
+
+
+@app.post("/v1/optimize", dependencies=[Depends(require_internal_token)])
+async def optimize(body: ScaffoldRequest) -> dict:
+    """基于诊断结构化生成优化方案。"""
+    settings = get_settings()
+    payload = body.payload or {}
+    try:
+        return await optimize_from_diagnosis(settings, LlmClient(settings), payload)
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "status": "error",
+            "message": str(exc),
+            "sceneCode": "optimize",
+            "productId": payload.get("productId") or payload.get("product_id"),
         }
 
 
