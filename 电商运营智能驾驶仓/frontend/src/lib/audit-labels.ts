@@ -7,6 +7,7 @@ const MODULE_LABELS: Record<string, string> = {
   task: '任务中心',
   settings: '系统设置',
   platform: '平台接入',
+  ads: '投放中心',
   auth: '登录鉴权',
 }
 
@@ -32,6 +33,9 @@ const ACTION_LABELS: Record<string, string> = {
   'product.write.preview': '商品写入预览',
   'product.write.apply': '应用商品写入',
   'product.write.rollback': '回滚商品写入',
+  'ad.write.preview': '广告写入预览',
+  'ad.write.apply': '应用广告写入',
+  'ad.write.rollback': '回滚广告写入',
   'ai_config.update': '更新 AI 配置',
 }
 

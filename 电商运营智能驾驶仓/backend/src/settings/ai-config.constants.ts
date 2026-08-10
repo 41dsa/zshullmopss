@@ -61,6 +61,31 @@ export const AI_CONFIG_DEFS: ReadonlyArray<{
     defaultValue: '',
     description: '调价上限（分）；空或 0 表示不限制',
   },
+  {
+    key: 'ad_write.enabled',
+    defaultValue: '0',
+    description: '广告写入总开关：0 关闭（默认）| 1 开启；仅 Mock 本地投放镜像',
+  },
+  {
+    key: 'ad_write.allow_actions',
+    defaultValue: 'create_plan,adjust_budget',
+    description: '允许的广告写入动作（逗号分隔）：create_plan,adjust_budget',
+  },
+  {
+    key: 'ad_write.allow_connection_ids',
+    defaultValue: '*',
+    description: '允许广告写入的连接 ID（逗号分隔）；* 表示全部',
+  },
+  {
+    key: 'ad_write.max_daily_budget_cent',
+    defaultValue: '500000',
+    description: '单计划日预算上限（分）；空或 0 表示不限制',
+  },
+  {
+    key: 'ad_write.min_target_roas',
+    defaultValue: '2',
+    description: '目标 ROAS 下限；空或 0 表示不限制',
+  },
 ];
 
 export const AI_CONFIG_SECRET_KEYS = new Set(

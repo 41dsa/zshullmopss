@@ -9,6 +9,7 @@ import { DataModule } from './data/data.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { ProductModule } from './product/product.module';
+import { AdsModule } from './ads/ads.module';
 import { ContentModule } from './content/content.module';
 import { TaskModule } from './task/task.module';
 import { NotificationModule } from './notification/notification.module';
@@ -49,6 +50,7 @@ import { AgentWorkerModule } from './common/agent/agent-worker.module';
     DashboardModule,
     AssistantModule,
     ProductModule,
+    AdsModule,
     ContentModule,
     TaskModule,
     NotificationModule,

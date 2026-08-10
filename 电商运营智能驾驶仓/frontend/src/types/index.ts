@@ -5,6 +5,7 @@ export type PageId =
   | 'ai-assistant'
   | 'data-center'
   | 'product-center'
+  | 'ads-center'
   | 'content-center'
   | 'task-center'
   | 'settings'

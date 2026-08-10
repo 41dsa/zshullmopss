@@ -257,6 +257,11 @@ export interface AiConfigFormValues {
   platformWriteAllowConnectionIds: string
   platformWritePriceFloorCent: string
   platformWritePriceCeilingCent: string
+  adWriteEnabled: string
+  adWriteAllowActions: string
+  adWriteAllowConnectionIds: string
+  adWriteMaxDailyBudgetCent: string
+  adWriteMinTargetRoas: string
 }
 
 function mapAiConfigListToForm(list: AiConfigListItem[]): AiConfigFormValues {
@@ -278,6 +283,14 @@ function mapAiConfigListToForm(list: AiConfigListItem[]): AiConfigFormValues {
       byKey['platform_write.price_floor_cent']?.configValueMasked || '100',
     platformWritePriceCeilingCent:
       byKey['platform_write.price_ceiling_cent']?.configValueMasked || '',
+    adWriteEnabled: byKey['ad_write.enabled']?.configValueMasked || '0',
+    adWriteAllowActions:
+      byKey['ad_write.allow_actions']?.configValueMasked || 'create_plan,adjust_budget',
+    adWriteAllowConnectionIds:
+      byKey['ad_write.allow_connection_ids']?.configValueMasked || '*',
+    adWriteMaxDailyBudgetCent:
+      byKey['ad_write.max_daily_budget_cent']?.configValueMasked || '500000',
+    adWriteMinTargetRoas: byKey['ad_write.min_target_roas']?.configValueMasked || '2',
   }
 }
 
@@ -297,6 +310,11 @@ export async function fetchAiConfig(): Promise<AiConfigFormValues> {
       platformWriteAllowConnectionIds: '*',
       platformWritePriceFloorCent: '100',
       platformWritePriceCeilingCent: '',
+      adWriteEnabled: '0',
+      adWriteAllowActions: 'create_plan,adjust_budget',
+      adWriteAllowConnectionIds: '*',
+      adWriteMaxDailyBudgetCent: '500000',
+      adWriteMinTargetRoas: '2',
     }
   }
   const result = await request<{ list: AiConfigListItem[] }>('/api/v1/settings/ai-config')
@@ -315,6 +333,11 @@ export async function saveAiConfig(values: {
   platformWriteAllowConnectionIds: string
   platformWritePriceFloorCent: string
   platformWritePriceCeilingCent: string
+  adWriteEnabled: string
+  adWriteAllowActions: string
+  adWriteAllowConnectionIds: string
+  adWriteMaxDailyBudgetCent: string
+  adWriteMinTargetRoas: string
 }): Promise<{ success: true }> {
   if (USE_MOCK) {
     await delay(300)
@@ -346,6 +369,23 @@ export async function saveAiConfig(values: {
         {
           configKey: 'platform_write.price_ceiling_cent',
           configValue: values.platformWritePriceCeilingCent,
+        },
+        { configKey: 'ad_write.enabled', configValue: values.adWriteEnabled },
+        {
+          configKey: 'ad_write.allow_actions',
+          configValue: values.adWriteAllowActions,
+        },
+        {
+          configKey: 'ad_write.allow_connection_ids',
+          configValue: values.adWriteAllowConnectionIds,
+        },
+        {
+          configKey: 'ad_write.max_daily_budget_cent',
+          configValue: values.adWriteMaxDailyBudgetCent,
+        },
+        {
+          configKey: 'ad_write.min_target_roas',
+          configValue: values.adWriteMinTargetRoas,
         },
       ],
     }),
@@ -2246,6 +2286,178 @@ export async function fetchPlatformSyncJob(jobId: number): Promise<PlatformSyncJ
     }
   }
   return request<PlatformSyncJobView>(`/api/v1/platform/sync/jobs/${jobId}`)
+}
+
+export interface AdWritePolicyView {
+  enabled: boolean
+  allowActions: string[]
+  allowConnectionIds: string[] | '*'
+  maxDailyBudgetCent: number | null
+  minTargetRoas: number | null
+  envKillSwitch: boolean
+  canApply: boolean
+  note: string
+}
+
+export interface AdCampaignView {
+  id: number
+  connectionId: number
+  productId: number | null
+  name: string
+  status: string
+  dailyBudgetCent: number
+  targetRoas: number | null
+  mockRealizedRoas: number | null
+  externalRef: string | null
+  mode: 'mock_local'
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AdWriteRequestView {
+  id: number
+  campaignId: number | null
+  connectionId: number
+  productId: number | null
+  actionType: string
+  status: string
+  before: Record<string, unknown>
+  after: Record<string, unknown>
+  adapterName: string
+  mode: 'mock_local'
+  appliedAt: string | null
+  rolledBackAt: string | null
+  createdBy: number | null
+  createdAt: string
+}
+
+export async function fetchAdWritePolicy(): Promise<AdWritePolicyView> {
+  if (USE_MOCK) {
+    await delay(120)
+    return {
+      enabled: false,
+      allowActions: ['create_plan', 'adjust_budget'],
+      allowConnectionIds: '*',
+      maxDailyBudgetCent: 500000,
+      minTargetRoas: 2,
+      envKillSwitch: false,
+      canApply: false,
+      note: '当前为 Mock 本地投放镜像，不会调用真实广告平台接口',
+    }
+  }
+  return request<AdWritePolicyView>('/api/v1/ads/write-policy')
+}
+
+export async function fetchAdCampaigns(): Promise<{
+  policy: AdWritePolicyView
+  list: AdCampaignView[]
+}> {
+  if (USE_MOCK) {
+    await delay(150)
+    return { policy: await fetchAdWritePolicy(), list: [] }
+  }
+  return request('/api/v1/ads/campaigns')
+}
+
+export async function fetchAdWrites(): Promise<{
+  policy: AdWritePolicyView
+  list: AdWriteRequestView[]
+}> {
+  if (USE_MOCK) {
+    await delay(150)
+    return { policy: await fetchAdWritePolicy(), list: [] }
+  }
+  return request('/api/v1/ads/writes')
+}
+
+export async function createAdWritePreview(body: {
+  actionType: 'create_plan' | 'adjust_budget'
+  connectionId: number
+  productId?: number
+  campaignId?: number
+  name?: string
+  dailyBudgetCent: number
+  targetRoas?: number
+}): Promise<AdWriteRequestView> {
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      id: 9101,
+      campaignId: body.campaignId ?? null,
+      connectionId: body.connectionId,
+      productId: body.productId ?? null,
+      actionType: body.actionType,
+      status: 'preview',
+      before: {},
+      after: {
+        name: body.name || 'Mock计划',
+        dailyBudgetCent: body.dailyBudgetCent,
+        targetRoas: body.targetRoas ?? null,
+      },
+      adapterName: 'mock_ad_write',
+      mode: 'mock_local',
+      appliedAt: null,
+      rolledBackAt: null,
+      createdBy: 1,
+      createdAt: new Date().toISOString(),
+    }
+  }
+  return request('/api/v1/ads/writes/preview', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export async function applyAdWrite(requestId: number): Promise<AdWriteRequestView> {
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      id: requestId,
+      campaignId: 101,
+      connectionId: 1,
+      productId: null,
+      actionType: 'create_plan',
+      status: 'applied',
+      before: {},
+      after: { name: 'Mock计划', dailyBudgetCent: 8000, mockRealizedRoas: 3.2 },
+      adapterName: 'mock_ad_write',
+      mode: 'mock_local',
+      appliedAt: new Date().toISOString(),
+      rolledBackAt: null,
+      createdBy: 1,
+      createdAt: new Date().toISOString(),
+    }
+  }
+  return request(`/api/v1/ads/writes/${requestId}/apply`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
+}
+
+export async function rollbackAdWrite(requestId: number): Promise<AdWriteRequestView> {
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      id: requestId,
+      campaignId: 101,
+      connectionId: 1,
+      productId: null,
+      actionType: 'create_plan',
+      status: 'rolled_back',
+      before: {},
+      after: { name: 'Mock计划', dailyBudgetCent: 8000 },
+      adapterName: 'mock_ad_write',
+      mode: 'mock_local',
+      appliedAt: new Date().toISOString(),
+      rolledBackAt: new Date().toISOString(),
+      createdBy: 1,
+      createdAt: new Date().toISOString(),
+    }
+  }
+  return request(`/api/v1/ads/writes/${requestId}/rollback`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
 }
 
 async function request<T>(path: string, options: RequestInit & { auth?: boolean } = {}): Promise<T> {

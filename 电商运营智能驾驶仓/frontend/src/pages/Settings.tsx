@@ -108,6 +108,11 @@ export default function Settings() {
   const [platformWriteAllowConnectionIds, setPlatformWriteAllowConnectionIds] = useState('*')
   const [platformWritePriceFloorCent, setPlatformWritePriceFloorCent] = useState('100')
   const [platformWritePriceCeilingCent, setPlatformWritePriceCeilingCent] = useState('')
+  const [adWriteEnabled, setAdWriteEnabled] = useState('0')
+  const [adWriteAllowActions, setAdWriteAllowActions] = useState('create_plan,adjust_budget')
+  const [adWriteAllowConnectionIds, setAdWriteAllowConnectionIds] = useState('*')
+  const [adWriteMaxDailyBudgetCent, setAdWriteMaxDailyBudgetCent] = useState('500000')
+  const [adWriteMinTargetRoas, setAdWriteMinTargetRoas] = useState('2')
   const [aiLoading, setAiLoading] = useState(false)
   const [aiError, setAiError] = useState('')
   const [savingAi, setSavingAi] = useState(false)
@@ -247,6 +252,11 @@ export default function Settings() {
         setPlatformWriteAllowConnectionIds(result.platformWriteAllowConnectionIds)
         setPlatformWritePriceFloorCent(result.platformWritePriceFloorCent)
         setPlatformWritePriceCeilingCent(result.platformWritePriceCeilingCent)
+        setAdWriteEnabled(result.adWriteEnabled)
+        setAdWriteAllowActions(result.adWriteAllowActions)
+        setAdWriteAllowConnectionIds(result.adWriteAllowConnectionIds)
+        setAdWriteMaxDailyBudgetCent(result.adWriteMaxDailyBudgetCent)
+        setAdWriteMinTargetRoas(result.adWriteMinTargetRoas)
       } catch (error) {
         if (!cancelled) setAiError(error instanceof Error ? error.message : '加载 AI 配置失败')
       } finally {
@@ -352,12 +362,17 @@ export default function Settings() {
         platformWriteAllowConnectionIds: platformWriteAllowConnectionIds.trim() || '*',
         platformWritePriceFloorCent: platformWritePriceFloorCent.trim(),
         platformWritePriceCeilingCent: platformWritePriceCeilingCent.trim(),
+        adWriteEnabled,
+        adWriteAllowActions: adWriteAllowActions.trim() || 'create_plan,adjust_budget',
+        adWriteAllowConnectionIds: adWriteAllowConnectionIds.trim() || '*',
+        adWriteMaxDailyBudgetCent: adWriteMaxDailyBudgetCent.trim(),
+        adWriteMinTargetRoas: adWriteMinTargetRoas.trim(),
       })
       if (aiApiKey.trim()) {
         setAiHasApiKey(true)
         setAiApiKey('')
       }
-      setSavedTip('AI / 平台写入配置已保存；Worker 约 30 秒内拉取 LLM 配置')
+      setSavedTip('AI / 平台写入 / 广告写入配置已保存；Worker 约 30 秒内拉取 LLM 配置')
     } catch (error) {
       setAiError(error instanceof Error ? error.message : '保存 AI 配置失败')
     } finally {
@@ -962,6 +977,68 @@ export default function Settings() {
                       value={platformWritePriceCeilingCent}
                       onChange={(event) => setPlatformWritePriceCeilingCent(event.target.value)}
                       placeholder="空或 0 不限制"
+                      className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-[#e5e7eb] pt-4 space-y-3">
+                <div>
+                  <h3 className="text-[13px] font-semibold text-[#0f1117]">广告写入（T3-03）</h3>
+                  <p className="text-[11px] text-[#9ca3af] mt-0.5">
+                    默认关闭。开启后仅 Mock 更新本地投放镜像。AD_WRITE_DISABLED=1 或 PLATFORM_WRITE_DISABLED=1 可硬熔断。
+                  </p>
+                </div>
+                <div>
+                  <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">广告写入总开关</label>
+                  <select
+                    value={adWriteEnabled}
+                    onChange={(event) => setAdWriteEnabled(event.target.value)}
+                    className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                  >
+                    <option value="0">关闭（默认）</option>
+                    <option value="1">开启（Mock 本地）</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">允许动作</label>
+                  <input
+                    value={adWriteAllowActions}
+                    onChange={(event) => setAdWriteAllowActions(event.target.value)}
+                    placeholder="create_plan,adjust_budget"
+                    className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">允许连接 ID</label>
+                  <input
+                    value={adWriteAllowConnectionIds}
+                    onChange={(event) => setAdWriteAllowConnectionIds(event.target.value)}
+                    placeholder="* 或 1,2"
+                    className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">
+                      日预算上限（分）
+                    </label>
+                    <input
+                      value={adWriteMaxDailyBudgetCent}
+                      onChange={(event) => setAdWriteMaxDailyBudgetCent(event.target.value)}
+                      placeholder="500000；空或 0 不限制"
+                      className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">
+                      目标 ROAS 下限
+                    </label>
+                    <input
+                      value={adWriteMinTargetRoas}
+                      onChange={(event) => setAdWriteMinTargetRoas(event.target.value)}
+                      placeholder="2；空或 0 不限制"
                       className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
                     />
                   </div>

@@ -7,6 +7,7 @@ import Dashboard from '@/pages/Dashboard'
 import AIAssistant from '@/pages/AIAssistant'
 import DataCenter from '@/pages/DataCenter'
 import ProductCenter from '@/pages/ProductCenter'
+import AdsCenter from '@/pages/AdsCenter'
 import ContentCenter from '@/pages/ContentCenter'
 import TaskCenter from '@/pages/TaskCenter'
 import Settings from '@/pages/Settings'
@@ -52,6 +53,14 @@ function AppRoutes() {
         />
         <Route path="data" element={<DataCenter />} />
         <Route path="products" element={<ProductCenter />} />
+        <Route
+          path="ads"
+          element={(
+            <ProtectedRoute roles={['operator', 'ops_lead', 'admin', 'boss']}>
+              <AdsCenter />
+            </ProtectedRoute>
+          )}
+        />
         <Route
           path="contents"
           element={(

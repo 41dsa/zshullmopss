@@ -65,11 +65,19 @@ const SettingsIcon = () => (
   </svg>
 )
 
+const MegaphoneIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+    <path d="M2 7.5h2.5L11 4v8L4.5 8.5H2v-1z" stroke="currentColor" strokeWidth="1.2" fill="none"/>
+    <path d="M12.5 6.2c.7.5.7 2.1 0 2.6M14 5c1.2.9 1.2 4.1 0 5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
+  </svg>
+)
+
 const navItems: NavItem[] = [
   { id: 'dashboard', label: '首页工作台', icon: <LayoutDashboard /> },
   { id: 'ai-assistant', label: 'AI 运营助手', icon: <SparklesIcon />, badge: 3, roles: ['operator', 'ops_lead', 'admin'] },
   { id: 'data-center', label: '数据中心', icon: <DatabaseIcon /> },
   { id: 'product-center', label: '商品中心', icon: <PackageIcon /> },
+  { id: 'ads-center', label: '投放中心', icon: <MegaphoneIcon />, roles: ['operator', 'ops_lead', 'admin', 'boss'] },
   { id: 'content-center', label: '内容中心', icon: <PenLineIcon />, roles: ['operator', 'ops_lead', 'admin'] },
   { id: 'task-center', label: '任务中心', icon: <CheckSquareIcon />, badge: 7, roles: ['operator', 'ops_lead', 'admin'] },
   { id: 'settings', label: '系统设置', icon: <SettingsIcon />, roles: ['admin'] },

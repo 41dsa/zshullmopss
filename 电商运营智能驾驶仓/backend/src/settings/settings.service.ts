@@ -50,6 +50,15 @@ export interface PlatformWritePolicy {
   priceCeilingCent: number | null;
 }
 
+export interface AdWritePolicy {
+  enabled: boolean;
+  allowActions: string[];
+  allowConnectionIds: string[] | '*';
+  maxDailyBudgetCent: number | null;
+  minTargetRoas: number | null;
+  envKillSwitch: boolean;
+}
+
 export interface AuditLogSubjectRefs {
   taskTitle: string | null;
   contentPreview: string | null;
@@ -172,6 +181,44 @@ export class SettingsService {
       envKillSwitch: envKill,
       priceFloorCent: parseOptionalCentBound(floorRaw),
       priceCeilingCent: parseOptionalCentBound(ceilingRaw),
+    };
+  }
+
+  /** Phase 3A：广告写入策略（默认关闭；环境变量可硬熔断） */
+  async getAdWritePolicy(): Promise<AdWritePolicy> {
+    await this.ensureDefaults();
+    const map = await this.loadPlainMap();
+    const enabledRaw = (map.get('ad_write.enabled') || '0').trim();
+    const actionsRaw = (
+      map.get('ad_write.allow_actions') || 'create_plan,adjust_budget'
+    ).trim();
+    const connectionsRaw = (map.get('ad_write.allow_connection_ids') || '*').trim();
+    const maxBudgetRaw = (map.get('ad_write.max_daily_budget_cent') || '500000').trim();
+    const minRoasRaw = (map.get('ad_write.min_target_roas') || '2').trim();
+    const envKill =
+      isTruthyEnv(this.configService.get<string>('AD_WRITE_DISABLED')) ||
+      isTruthyEnv(this.configService.get<string>('PLATFORM_WRITE_DISABLED'));
+
+    const allowActions = actionsRaw
+      .split(',')
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean);
+
+    let allowConnectionIds: string[] | '*' = '*';
+    if (connectionsRaw && connectionsRaw !== '*') {
+      allowConnectionIds = connectionsRaw
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+    }
+
+    return {
+      enabled: enabledRaw === '1' || enabledRaw.toLowerCase() === 'true',
+      allowActions,
+      allowConnectionIds,
+      maxDailyBudgetCent: parseOptionalCentBound(maxBudgetRaw),
+      minTargetRoas: parseOptionalRoasBound(minRoasRaw),
+      envKillSwitch: envKill,
     };
   }
 
@@ -483,6 +530,10 @@ export class SettingsService {
       return value;
     }
 
+    if (key === 'ad_write.enabled') {
+      return trimmed === '1' || trimmed.toLowerCase() === 'true' ? '1' : '0';
+    }
+
     if (key === 'platform_write.allow_actions') {
       const allowed = new Set(['title', 'main_image', 'detail', 'price']);
       const parts = trimmed
@@ -500,9 +551,27 @@ export class SettingsService {
       return [...new Set(parts)].join(',');
     }
 
+    if (key === 'ad_write.allow_actions') {
+      const allowed = new Set(['create_plan', 'adjust_budget']);
+      const parts = trimmed
+        .split(',')
+        .map((item) => item.trim().toLowerCase())
+        .filter(Boolean);
+      if (parts.length === 0) {
+        throw new BadRequestException('ad_write.allow_actions 至少一项');
+      }
+      for (const part of parts) {
+        if (!allowed.has(part)) {
+          throw new BadRequestException(`不支持的广告写入动作: ${part}`);
+        }
+      }
+      return [...new Set(parts)].join(',');
+    }
+
     if (
       key === 'platform_write.price_floor_cent' ||
-      key === 'platform_write.price_ceiling_cent'
+      key === 'platform_write.price_ceiling_cent' ||
+      key === 'ad_write.max_daily_budget_cent'
     ) {
       if (!trimmed || trimmed === '0') return '';
       if (!/^\d+$/.test(trimmed)) {
@@ -511,12 +580,24 @@ export class SettingsService {
       return trimmed;
     }
 
-    if (key === 'platform_write.allow_connection_ids') {
+    if (key === 'ad_write.min_target_roas') {
+      if (!trimmed || trimmed === '0') return '';
+      const value = Number(trimmed);
+      if (!Number.isFinite(value) || value < 0) {
+        throw new BadRequestException('ad_write.min_target_roas 须为非负数或空');
+      }
+      return String(Math.round(value * 100) / 100);
+    }
+
+    if (
+      key === 'platform_write.allow_connection_ids' ||
+      key === 'ad_write.allow_connection_ids'
+    ) {
       if (!trimmed || trimmed === '*') return '*';
       const parts = trimmed.split(',').map((item) => item.trim()).filter(Boolean);
       for (const part of parts) {
         if (!/^\d+$/.test(part)) {
-          throw new BadRequestException('platform_write.allow_connection_ids 须为数字或 *');
+          throw new BadRequestException(`${key} 须为数字或 *`);
         }
       }
       return [...new Set(parts)].join(',');
@@ -547,4 +628,18 @@ function parseOptionalCentBound(raw: string): number | null {
   if (!/^\d+$/.test(raw)) return null;
   const value = Number(raw);
   return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+/** 空或 0 → 不限制；正数为 ROAS */
+function parseOptionalRoasBound(raw: string): number | null {
+  if (!raw || raw === '0') return null;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function isTruthyEnv(raw: string | undefined): boolean {
+  const value = String(raw || '')
+    .trim()
+    .toLowerCase();
+  return value === '1' || value === 'true';
 }
