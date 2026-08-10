@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import AssistantStructuredCard from '@/components/AssistantStructuredCard'
 import {
   createAssistantSession,
   fetchAssistantMessages,
@@ -60,60 +61,6 @@ function toUiMessage(row: AiMessageView): UiMessage {
     createdAt: row.createdAt,
     structuredResult: row.structuredResult,
   }
-}
-
-function StructuredBlock({ data }: { data: AssistantStructuredResult }) {
-  return (
-    <div className="mt-2 space-y-2 rounded-lg border border-[#e5e7eb] bg-white px-3 py-2.5 text-[12px] text-[#374151]">
-      {data.attribution ? (
-        <div>
-          <div className="text-[11px] text-[#9ca3af] mb-0.5">归因</div>
-          <div className="leading-relaxed">{data.attribution}</div>
-        </div>
-      ) : null}
-      {data.gmvImpact ? (
-        <div className="flex justify-between gap-2">
-          <span className="text-[#9ca3af]">影响</span>
-          <span className="font-medium text-[#0f1117] text-right">{data.gmvImpact}</span>
-        </div>
-      ) : null}
-      {data.mainReasons.length > 0 ? (
-        <div>
-          <div className="text-[11px] text-[#9ca3af] mb-0.5">主要原因</div>
-          <ul className="list-disc pl-4 space-y-0.5">
-            {data.mainReasons.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      {data.suggestions.length > 0 ? (
-        <div>
-          <div className="text-[11px] text-[#9ca3af] mb-0.5">建议</div>
-          <ul className="list-disc pl-4 space-y-0.5">
-            {data.suggestions.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      {data.evidence.length > 0 ? (
-        <div>
-          <div className="text-[11px] text-[#9ca3af] mb-0.5">数据依据</div>
-          <ul className="list-disc pl-4 space-y-0.5 text-[#6b7280]">
-            {data.evidence.map((item, index) => (
-              <li key={`${String(item.metricName ?? 'e')}-${index}`}>
-                {String(item.metricName ?? 'metric')}
-                {item.value != null ? ` = ${String(item.value)}` : ''}
-                {item.comparePeriod != null ? ` · ${String(item.comparePeriod)}` : ''}
-                {item.changeDesc != null ? `（${String(item.changeDesc)}）` : ''}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-    </div>
-  )
 }
 
 export default function AIAssistant() {
@@ -354,7 +301,7 @@ export default function AIAssistant() {
                   {msg.content}
                 </div>
                 {!isUser && msg.structuredResult ? (
-                  <StructuredBlock data={msg.structuredResult} />
+                  <AssistantStructuredCard data={msg.structuredResult} />
                 ) : null}
                 {!isUser && msg.canRetry && msg.retryContent ? (
                   <button

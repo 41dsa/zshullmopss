@@ -1177,14 +1177,25 @@ export async function createAssistantSession(body: {
   })
 }
 
+/** 数据依据项（对齐详细设计 EvidenceItem） */
+export interface EvidenceItem {
+  metricName: string
+  value: string
+  comparePeriod: string
+  changeDesc: string
+}
+
+/** 已通过 evidence 校验的结构化结论；缺依据时后端返回 null */
 export interface AssistantStructuredResult {
   mainReasons: string[]
   gmvImpact: string
   attribution: string
   suggestions: string[]
-  evidence: Array<Record<string, unknown>>
+  evidence: EvidenceItem[]
   canCreateTask: boolean
 }
+
+export type StructureStatus = 'ok' | 'degraded' | 'none'
 
 export interface AiMessageView {
   id: number
@@ -1192,6 +1203,7 @@ export interface AiMessageView {
   role: string
   content: string
   structuredResult: AssistantStructuredResult | null
+  structureStatus?: StructureStatus
   createdAt: string
 }
 
@@ -1200,6 +1212,7 @@ export interface PostAssistantMessageResult {
   role: 'assistant'
   content: string
   structuredResult: AssistantStructuredResult | null
+  structureStatus: StructureStatus
   traceId: string
   canRetry: boolean
 }
@@ -1231,9 +1244,17 @@ export async function postAssistantMessage(
         gmvImpact: '近 7 日 GMV 模拟值',
         attribution: '模拟归因说明',
         suggestions: ['复盘主推商品', '检查同步任务'],
-        evidence: [{ metricName: 'gmvCent', value: '10000', comparePeriod: '7d' }],
+        evidence: [
+          {
+            metricName: 'gmvCent',
+            value: '10000',
+            comparePeriod: '7d',
+            changeDesc: '模拟区间合计',
+          },
+        ],
         canCreateTask: true,
       },
+      structureStatus: 'ok',
       traceId: 'tr_mock',
       canRetry: false,
     }

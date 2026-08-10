@@ -125,7 +125,9 @@ describe('AssistantService', () => {
     const result = await service.postMessage(3, 5, '为什么销售下降？');
     expect(result.role).toBe('assistant');
     expect(result.content).toBe('销售有波动');
+    expect(result.structureStatus).toBe('ok');
     expect(result.structuredResult?.mainReasons).toEqual(['流量下降']);
+    expect(result.structuredResult?.evidence?.[0]?.metricName).toBe('成交额（GMV）');
     expect(result.traceId).toMatch(/^tr_/);
     expect(result.canRetry).toBe(false);
     expect(agentWorkerClient.invoke).toHaveBeenCalledWith(
@@ -164,6 +166,48 @@ describe('AssistantService', () => {
     expect(result.canRetry).toBe(true);
     expect(result.content).toContain('无法完成分析');
     expect(result.structuredResult).toBeNull();
+    expect(result.structureStatus).toBe('none');
+  });
+
+  it('degrades structuredResult when agent omits evidence', async () => {
+    sessionRepository.findOne.mockResolvedValue({
+      id: '5',
+      userId: '3',
+      sceneCode: 'analyze_sales',
+      updatedAt: new Date(),
+    } as AiSession);
+    sessionRepository.save.mockImplementation(async (row) => row as AiSession);
+    let saveCount = 0;
+    messageRepository.save.mockImplementation(async (row) => {
+      saveCount += 1;
+      return {
+        ...(row as AiMessage),
+        id: String(saveCount),
+        createdAt: new Date(),
+      };
+    });
+    agentWorkerClient.invoke.mockResolvedValue({
+      status: 'ok',
+      content: '猜测结论',
+      structuredResult: {
+        mainReasons: ['无依据'],
+        attribution: '胡编',
+        suggestions: ['试试'],
+        evidence: [],
+      },
+      llm: { mode: 'http' },
+    });
+
+    const result = await service.postMessage(3, 5, '为什么下降？');
+    expect(result.structureStatus).toBe('degraded');
+    expect(result.structuredResult).toBeNull();
+    expect(result.content).toContain('降级');
+    expect(messageRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        role: 'assistant',
+        structuredJson: null,
+      }),
+    );
   });
 
   it('throws when session missing', async () => {

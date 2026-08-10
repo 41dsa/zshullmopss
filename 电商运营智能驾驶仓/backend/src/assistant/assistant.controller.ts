@@ -23,6 +23,7 @@ export class AssistantController {
     return this.assistantService.createSession(Number(user.id), body);
   }
 
+  /** 拉取本人会话历史；structuredResult 仅含已通过 evidence 校验的结构 */
   @Get('sessions/:sessionId/messages')
   @Roles('operator', 'ops_lead', 'admin')
   listMessages(
@@ -32,6 +33,10 @@ export class AssistantController {
     return this.assistantService.listMessages(Number(user.id), sessionId);
   }
 
+  /**
+   * 提问/追问：落库 user 消息 → Agent 编排 → 校验 structuredResult → 落库 assistant。
+   * 缺 evidence 时 structureStatus=degraded，仅返回纯文本。
+   */
   @Post('sessions/:sessionId/messages')
   @Roles('operator', 'ops_lead', 'admin')
   postMessage(

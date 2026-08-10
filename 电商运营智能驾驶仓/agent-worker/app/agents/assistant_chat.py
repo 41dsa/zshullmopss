@@ -6,19 +6,24 @@ import json
 import re
 from typing import Any
 
+from app.agents.structured_validator import validate_and_enrich_structured
 from app.config import Settings
 from app.llm.client import LlmClient
 from app.orchestrator import Orchestrator
 from app.tools import nest_client
 
+# Prompt 强制要求 evidence；服务端仍会再校验一次
 ASSISTANT_SYSTEM = (
     "你是电商运营助手。只输出一个 JSON 对象，不要 Markdown。"
     "字段：content(string 给用户的简短中文结论),"
     "structuredResult:{"
     "mainReasons(string[]), gmvImpact(string), attribution(string),"
     "suggestions(string[]), evidence(array of {metricName,value,comparePeriod,changeDesc}),"
-    "canCreateTask(boolean)}"
-    "结论必须优先依据 toolResults 中的真实数据，禁止编造指标。"
+    "canCreateTask(boolean)}。"
+    "硬性要求：evidence 至少 1 条，且每条必须含 metricName 与 value；"
+    "metricName 必须用中文业务名（如 成交额、访客数、订单量、客单价），禁止 gmvCent/uv 等字段名；"
+    "结论必须优先依据 toolResults 中的真实数据，禁止编造指标；"
+    "若 toolResults 无数据，也要在 evidence 中写明缺失指标（如 销售日数据条数=0）。"
 )
 
 
@@ -52,16 +57,24 @@ async def run_assistant_chat(
             parsed = _mock_reply(scene_code, question, tool_results)
             mode = "mock_fallback"
 
-    structured = _normalize_structured(parsed.get("structuredResult"), tool_results)
-    content = str(parsed.get("content") or "").strip() or _content_from_structured(structured)
+    # schema 校验：缺 evidence → 尝试 Tool 补齐，仍失败则降级纯文本
+    validated = validate_and_enrich_structured(parsed.get("structuredResult"), tool_results)
+    structured = validated.get("structuredResult")
+    structure_status = str(validated.get("structureStatus") or "none")
+    content = str(parsed.get("content") or "").strip()
+    if not content:
+        content = _content_from_structured(structured) if isinstance(structured, dict) else ""
+    if structure_status == "degraded" and validated.get("degradeReason"):
+        content = (content or "分析完成") + f"\n\n（{validated['degradeReason']}）"
 
     return {
         "status": "ok",
         "sceneCode": scene_code,
         "plannedTools": planned,
         "toolResults": tool_results,
-        "content": content,
+        "content": content or "已完成分析，但未返回可读结论。",
         "structuredResult": structured,
+        "structureStatus": structure_status,
         "llm": {
             "mode": mode,
             "model": llm_result.get("model"),
@@ -198,7 +211,7 @@ def _mock_reply(
             "suggestions": ["触发平台数据同步", "确认连接状态与同步任务成功"],
             "evidence": [
                 {
-                    "metricName": "sales_rows",
+                    "metricName": "销售日数据条数",
                     "value": "0",
                     "comparePeriod": "7d",
                     "changeDesc": "无销售日统计",
@@ -226,13 +239,13 @@ def _mock_reply(
             ],
             "evidence": [
                 {
-                    "metricName": "gmvCent",
+                    "metricName": "成交额（GMV）",
                     "value": str(int(gmv_total)),
                     "comparePeriod": "7d",
                     "changeDesc": gmv_change_desc,
                 },
                 {
-                    "metricName": "orderCount",
+                    "metricName": "订单量",
                     "value": str(int(order_total)),
                     "comparePeriod": "7d",
                     "changeDesc": "区间合计",
@@ -270,25 +283,6 @@ def _parse_reply_json(content: str) -> dict[str, Any] | None:
         except json.JSONDecodeError:
             return None
     return data if isinstance(data, dict) else None
-
-
-def _normalize_structured(
-    value: Any,
-    tool_results: dict[str, Any],
-) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        return _mock_reply("free_text", "", tool_results)["structuredResult"]
-    evidence = value.get("evidence")
-    if not isinstance(evidence, list):
-        evidence = []
-    return {
-        "mainReasons": [str(x).strip() for x in (value.get("mainReasons") or []) if str(x).strip()],
-        "gmvImpact": str(value.get("gmvImpact") or "暂无量化影响").strip(),
-        "attribution": str(value.get("attribution") or "").strip() or "暂无归因说明",
-        "suggestions": [str(x).strip() for x in (value.get("suggestions") or []) if str(x).strip()],
-        "evidence": [item for item in evidence if isinstance(item, dict)],
-        "canCreateTask": bool(value.get("canCreateTask", True)),
-    }
 
 
 def _content_from_structured(structured: dict[str, Any]) -> str:

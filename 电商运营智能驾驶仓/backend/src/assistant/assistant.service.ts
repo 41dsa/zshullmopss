@@ -17,6 +17,14 @@ import {
   sceneTitle,
   type AssistantSceneCode,
 } from './scene-codes';
+import {
+  structuredToPlainText,
+  validateStructuredResult,
+  type AssistantStructuredResult,
+  type StructureStatus,
+} from './structured-result';
+
+export type { AssistantStructuredResult, StructureStatus };
 
 export interface CreateSessionResult {
   sessionId: number;
@@ -24,21 +32,15 @@ export interface CreateSessionResult {
   title: string | null;
 }
 
-export interface AssistantStructuredResult {
-  mainReasons: string[];
-  gmvImpact: string;
-  attribution: string;
-  suggestions: string[];
-  evidence: Array<Record<string, unknown>>;
-  canCreateTask: boolean;
-}
-
 export interface AiMessageView {
   id: number;
   sessionId: number;
   role: string;
   content: string;
+  /** 仅含有效 evidence 的已验证结构；否则 null */
   structuredResult: AssistantStructuredResult | null;
+  /** ok=可卡片展示；degraded/none=仅文本 */
+  structureStatus: StructureStatus;
   createdAt: string;
 }
 
@@ -47,6 +49,7 @@ export interface PostMessageResult {
   role: 'assistant';
   content: string;
   structuredResult: AssistantStructuredResult | null;
+  structureStatus: StructureStatus;
   traceId: string;
   canRetry: boolean;
 }
@@ -56,6 +59,7 @@ interface AgentAssistantPayload {
   message?: string;
   content?: string;
   structuredResult?: unknown;
+  structureStatus?: string;
   llm?: { mode?: string };
   toolResults?: Record<string, unknown>;
 }
@@ -154,6 +158,7 @@ export class AssistantService {
     let success = false;
     let assistantContent = '';
     let structured: AssistantStructuredResult | null = null;
+    let structureStatus: StructureStatus = 'none';
     let canRetry = false;
     let toolSummary: string | null = null;
 
@@ -171,11 +176,23 @@ export class AssistantService {
         throw new Error(agentRaw.message || '助手编排失败');
       }
 
-      structured = normalizeStructured(agentRaw.structuredResult);
+      // 服务端二次校验：缺 evidence 则降级纯文本（与 Agent 校验双保险）
+      const validated = validateStructuredResult(agentRaw.structuredResult);
+      structureStatus = validated.status;
+      structured = validated.structuredResult;
+
       assistantContent =
         String(agentRaw.content || '').trim() ||
-        buildFallbackContent(structured) ||
+        structuredToPlainText(agentRaw.structuredResult) ||
         '已完成分析，但未返回可读结论。';
+
+      if (validated.status === 'degraded' && validated.degradeReason) {
+        assistantContent = `${assistantContent}\n\n（${validated.degradeReason}）`;
+        this.logger.warn(
+          `structure degraded session=${sessionId} trace=${traceId}: ${validated.degradeReason}`,
+        );
+      }
+
       toolSummary = summarizeTools(agentRaw.toolResults);
       success = true;
     } catch (error) {
@@ -183,6 +200,7 @@ export class AssistantService {
       this.logger.warn(`assistant message failed session=${sessionId}: ${message}`);
       assistantContent = `助手暂时无法完成分析：${message}。可点击重试，或稍后再问。`;
       structured = null;
+      structureStatus = 'none';
       canRetry = true;
       success = false;
     }
@@ -192,6 +210,7 @@ export class AssistantService {
         sessionId: session.id,
         role: 'assistant',
         content: assistantContent.slice(0, 8000),
+        // 仅落库已通过 evidence 校验的结构，避免历史回看时误展示未验证卡片
         structuredJson: structured as Record<string, unknown> | null,
       }),
     );
@@ -207,7 +226,7 @@ export class AssistantService {
         traceId,
         inputSummary: `sessionId=${sessionId};sceneCode=${sceneCode};contentLen=${text.length}`,
         toolResultSummary: toolSummary,
-        outputSummary: `messageId=${assistantMsg.id};status=${success ? 'ok' : 'error'};llm=${
+        outputSummary: `messageId=${assistantMsg.id};status=${success ? 'ok' : 'error'};structure=${structureStatus};llm=${
           agentRaw?.llm?.mode ?? 'n/a'
         }`,
         success,
@@ -219,6 +238,7 @@ export class AssistantService {
       role: 'assistant',
       content: assistantMsg.content,
       structuredResult: structured,
+      structureStatus,
       traceId,
       canRetry,
     };
@@ -239,63 +259,17 @@ export class AssistantService {
 }
 
 function toMessageView(row: AiMessage): AiMessageView {
+  // 历史消息再校验一次，兼容旧数据或异常落库
+  const validated = validateStructuredResult(row.structuredJson);
   return {
     id: Number(row.id),
     sessionId: Number(row.sessionId),
     role: row.role,
     content: row.content,
-    structuredResult: normalizeStructured(row.structuredJson),
+    structuredResult: validated.structuredResult,
+    structureStatus: validated.status,
     createdAt: row.createdAt.toISOString(),
   };
-}
-
-function normalizeStructured(value: unknown): AssistantStructuredResult | null {
-  if (!value || typeof value !== 'object') return null;
-  const raw = value as Record<string, unknown>;
-  const mainReasons = asStringList(raw.mainReasons);
-  const suggestions = asStringList(raw.suggestions);
-  const evidence = Array.isArray(raw.evidence)
-    ? (raw.evidence as Array<Record<string, unknown>>)
-    : [];
-  const gmvImpact = String(raw.gmvImpact ?? '').trim();
-  const attribution = String(raw.attribution ?? '').trim();
-  if (
-    mainReasons.length === 0 &&
-    suggestions.length === 0 &&
-    !gmvImpact &&
-    !attribution &&
-    evidence.length === 0
-  ) {
-    return null;
-  }
-  return {
-    mainReasons,
-    gmvImpact: gmvImpact || '暂无量化影响',
-    attribution: attribution || '暂无归因说明',
-    suggestions,
-    evidence,
-    canCreateTask: Boolean(raw.canCreateTask ?? suggestions.length > 0),
-  };
-}
-
-function asStringList(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.map((item) => String(item).trim()).filter(Boolean);
-}
-
-function buildFallbackContent(structured: AssistantStructuredResult | null): string {
-  if (!structured) return '';
-  const parts = [
-    structured.attribution,
-    structured.gmvImpact ? `影响：${structured.gmvImpact}` : '',
-    structured.mainReasons.length > 0
-      ? `主要原因：${structured.mainReasons.join('；')}`
-      : '',
-    structured.suggestions.length > 0
-      ? `建议：${structured.suggestions.join('；')}`
-      : '',
-  ].filter(Boolean);
-  return parts.join('\n');
 }
 
 function summarizeTools(toolResults: Record<string, unknown> | undefined): string | null {
