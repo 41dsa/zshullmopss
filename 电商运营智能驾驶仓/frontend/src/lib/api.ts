@@ -192,6 +192,50 @@ export async function savePlatformConnection(body: {
   })
 }
 
+export interface PlatformSyncJobView {
+  jobId: number
+  status: string
+  jobType?: string
+  startedAt?: string | null
+  finishedAt?: string | null
+  errorMessage?: string | null
+  stats?: Record<string, unknown> | null
+}
+
+export async function triggerPlatformSync(
+  jobType: 'full' | 'incremental' = 'full',
+): Promise<{ jobId: number; status: string }> {
+  if (USE_MOCK) {
+    await delay(200)
+    return { jobId: 1, status: 'pending' }
+  }
+  return request<{ jobId: number; status: string }>('/api/v1/platform/sync', {
+    method: 'POST',
+    body: JSON.stringify({ jobType }),
+  })
+}
+
+export async function fetchPlatformSyncJob(jobId: number): Promise<PlatformSyncJobView> {
+  if (USE_MOCK) {
+    await delay(150)
+    return {
+      jobId,
+      status: 'success',
+      jobType: 'full',
+      startedAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+      errorMessage: null,
+      stats: {
+        adapter: 'mock',
+        salesDays: 7,
+        products: 3,
+        dataUpdatedAt: new Date().toISOString(),
+      },
+    }
+  }
+  return request<PlatformSyncJobView>(`/api/v1/platform/sync/jobs/${jobId}`)
+}
+
 async function request<T>(path: string, options: RequestInit & { auth?: boolean } = {}): Promise<T> {
   const headers = new Headers(options.headers || {})
   headers.set('Content-Type', 'application/json')

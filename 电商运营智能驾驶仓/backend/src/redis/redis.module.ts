@@ -15,7 +15,8 @@ import { REDIS_CLIENT } from './redis.constants';
           port: Number(config.get<string>('REDIS_PORT', '6379')),
           password: config.get<string>('REDIS_PASSWORD') || undefined,
           lazyConnect: true,
-          maxRetriesPerRequest: 1,
+          // null：允许 XREADGROUP BLOCK 等阻塞命令，避免 ioredis 中断重试
+          maxRetriesPerRequest: null,
         });
       },
     },

@@ -2,11 +2,14 @@ import { useEffect, useState } from 'react'
 import { useAuth } from '@/auth/AuthContext'
 import {
   fetchPlatformConnection,
+  fetchPlatformSyncJob,
   fetchUsers,
   savePlatformConnection,
+  triggerPlatformSync,
   updateUserRoles,
   type MemberUser,
   type PlatformConnectionView,
+  type PlatformSyncJobView,
 } from '@/lib/api'
 import type { RoleCode } from '@/types'
 
@@ -45,6 +48,8 @@ export default function Settings() {
   const [platformLoading, setPlatformLoading] = useState(false)
   const [platformError, setPlatformError] = useState('')
   const [savingConnection, setSavingConnection] = useState(false)
+  const [syncing, setSyncing] = useState(false)
+  const [syncJob, setSyncJob] = useState<PlatformSyncJobView | null>(null)
   const [aiModel, setAiModel] = useState('gpt-compatible')
   const [temperature, setTemperature] = useState('0.3')
   const [savedTip, setSavedTip] = useState('')
@@ -175,6 +180,62 @@ export default function Settings() {
     }
   }
 
+  const handleTriggerSync = async () => {
+    if (!connection || connection.connectionStatus !== 'connected') {
+      setPlatformError('请先保存并连接平台后再同步')
+      return
+    }
+    if (!connection.syncEnabled) {
+      setPlatformError('同步已关闭，请勾选「启用同步」并保存后再触发')
+      return
+    }
+    setSyncing(true)
+    setPlatformError('')
+    setSavedTip('')
+    setSyncJob(null)
+    try {
+      const started = await triggerPlatformSync('full')
+      let latest: PlatformSyncJobView = {
+        jobId: started.jobId,
+        status: started.status,
+      }
+      setSyncJob(latest)
+
+      const terminal = new Set(['success', 'failed'])
+      const maxAttempts = 40
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        latest = await fetchPlatformSyncJob(started.jobId)
+        setSyncJob(latest)
+        if (terminal.has(latest.status)) {
+          break
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500))
+      }
+
+      const refreshed = await fetchPlatformConnection()
+      setConnection(refreshed)
+      if (latest.status === 'success') {
+        const updatedAt =
+          typeof latest.stats?.dataUpdatedAt === 'string'
+            ? latest.stats.dataUpdatedAt
+            : latest.finishedAt
+        setSavedTip(
+          updatedAt
+            ? `同步成功（任务 #${latest.jobId}），数据更新时间 ${formatSyncTime(updatedAt)}`
+            : `同步成功（任务 #${latest.jobId}）`,
+        )
+      } else if (latest.status === 'failed') {
+        setPlatformError(latest.errorMessage || `同步失败（任务 #${latest.jobId}）`)
+      } else {
+        setPlatformError(`同步仍在进行中（任务 #${latest.jobId}，状态 ${latest.status}）`)
+      }
+    } catch (error) {
+      setPlatformError(error instanceof Error ? error.message : '触发同步失败')
+    } finally {
+      setSyncing(false)
+    }
+  }
+
   return (
     <div className="space-y-4 max-w-[1400px]">
       <div className="flex items-center gap-1 bg-white border border-[#e5e7eb] rounded-xl p-1">
@@ -287,11 +348,16 @@ export default function Settings() {
                   </button>
                   <button
                     type="button"
-                    disabled
-                    title="将在「数据同步任务」中实现"
-                    className="px-4 py-2 text-[12px] font-semibold border border-[#e5e7eb] rounded-lg opacity-50 cursor-not-allowed"
+                    onClick={() => void handleTriggerSync()}
+                    disabled={
+                      syncing ||
+                      !connection ||
+                      connection.connectionStatus !== 'connected' ||
+                      !connection.syncEnabled
+                    }
+                    className="px-4 py-2 text-[12px] font-semibold border border-[#e5e7eb] rounded-lg hover:bg-[#f8f9fa] disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    触发同步
+                    {syncing ? '同步中...' : '触发同步'}
                   </button>
                 </div>
               </div>
@@ -310,8 +376,19 @@ export default function Settings() {
                   <span>同步开关</span>
                   <span>{connection?.syncEnabled ? '开启' : '关闭'}</span>
                 </div>
+                {syncJob ? (
+                  <div className="text-[12px] text-[#374151] flex justify-between">
+                    <span>当前任务</span>
+                    <span className="font-mono">
+                      #{syncJob.jobId} · {syncJob.status}
+                    </span>
+                  </div>
+                ) : null}
+                {connection?.lastErrorMessage ? (
+                  <div className="text-[12px] text-[#dc2626]">{connection.lastErrorMessage}</div>
+                ) : null}
                 <div className="text-[11px] text-[#9ca3af] pt-2 border-t border-[#f3f4f6]">
-                  凭证仅服务端加密存储；无平台写操作。触发同步见下一项任务。
+                  凭证仅服务端加密存储；同步由 MockAdapter 写入本地经营数据，无平台写操作。
                 </div>
               </div>
             </div>
