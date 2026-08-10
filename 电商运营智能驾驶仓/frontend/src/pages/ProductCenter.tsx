@@ -660,6 +660,24 @@ export default function ProductCenter() {
                   >
                     {createTaskLoading ? '创建中…' : '创建任务'}
                   </button>
+                  <button
+                    type="button"
+                    disabled={!detail?.basicInfo.id}
+                    onClick={() => {
+                      const productId = detail?.basicInfo.id
+                      const reportId = diagnosisToShow?.id
+                      if (!productId) return
+                      const query = new URLSearchParams({
+                        productId: String(productId),
+                        type: 'title',
+                      })
+                      if (reportId != null) query.set('reportId', String(reportId))
+                      navigate(`/contents?${query.toString()}`)
+                    }}
+                    className="text-[11px] px-2 py-1 rounded-md border border-[#bfdbfe] text-[#2563eb] bg-[#eff6ff] hover:bg-[#dbeafe] disabled:opacity-50"
+                  >
+                    去内容中心
+                  </button>
                 </div>
               }
             >
@@ -826,8 +844,26 @@ export default function ProductCenter() {
               {!canCreatePlan ? (
                 <div className="text-[11px] text-[#9ca3af] mb-2">需先有可用诊断（新生成或沿用近期结果）</div>
               ) : (
-                <div className="text-[11px] text-[#9ca3af] mb-2">
-                  将基于诊断编号 {diagnosisToShow?.id} 生成方案
+                <div className="text-[11px] text-[#9ca3af] mb-2 flex items-center gap-2 flex-wrap">
+                  <span>将基于诊断编号 {diagnosisToShow?.id} 生成方案</span>
+                  {detail?.basicInfo.id ? (
+                    <button
+                      type="button"
+                      className="text-[#2563eb] hover:underline"
+                      onClick={() => {
+                        const query = new URLSearchParams({
+                          productId: String(detail.basicInfo.id),
+                          type: 'title',
+                        })
+                        if (diagnosisToShow?.id != null) {
+                          query.set('reportId', String(diagnosisToShow.id))
+                        }
+                        navigate(`/contents?${query.toString()}`)
+                      }}
+                    >
+                      去内容中心生成文案
+                    </button>
+                  ) : null}
                 </div>
               )}
               {detail.optimizationPlans.length === 0 ? (

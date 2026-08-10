@@ -1300,12 +1300,151 @@ export interface ContentItemView {
   createdAt: string
 }
 
+export interface ContentListItemView extends ContentItemView {
+  productName: string | null
+  categoryName: string | null
+  pieceCount: number
+  previewText: string
+}
+
 export interface GenerateContentResult {
+  /** 一次生成对应一条落库记录 */
   items: ContentItemView[]
+  /** 本次生成的文案条目（前端分条展示） */
+  candidates: string[]
   llmMode: string | null
 }
 
-/** 生成内容候选并落库；支持 title / selling_point / video_script，不发布到平台 */
+export interface ListContentsResult {
+  list: ContentListItemView[]
+  total: number
+}
+
+/** 解析一次生成任务落库的 contentText（JSON 批量或旧纯文本） */
+export function parseContentBatchTexts(contentText: string): string[] {
+  const raw = String(contentText ?? '').trim()
+  if (!raw) return []
+  if (raw.startsWith('{')) {
+    try {
+      const data = JSON.parse(raw) as { v?: number; texts?: unknown }
+      if (data?.v === 1 && Array.isArray(data.texts)) {
+        return data.texts.map((item) => String(item ?? '').trim()).filter(Boolean)
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return [raw]
+}
+
+export function formatContentPreview(contentText: string, contentType: string): string {
+  const texts = parseContentBatchTexts(contentText)
+  if (texts.length === 0) return ''
+  if (contentType === 'video_script') {
+    const labels = ['0–3秒', '3–10秒', '10–15秒']
+    return texts.map((text, index) => `【${labels[index] ?? `分镜${index + 1}`}】${text}`).join('\n')
+  }
+  if (texts.length === 1) return texts[0] ?? ''
+  return texts.map((text, index) => `${index + 1}. ${text}`).join('\n')
+}
+
+/** 内容列表：按类型 / 商品筛选分页 */
+export async function fetchContents(params?: {
+  contentType?: ContentTypeCode
+  productId?: number
+  page?: number
+  pageSize?: number
+}): Promise<ListContentsResult> {
+  const page = params?.page ?? 1
+  const pageSize = params?.pageSize ?? 20
+  if (USE_MOCK) {
+    await delay(200)
+    const now = new Date().toISOString()
+    const all: ContentListItemView[] = [
+      {
+        id: 101,
+        productId: 1,
+        contentType: 'title',
+        contentText: JSON.stringify({
+          v: 1,
+          texts: ['模拟标题1 · 商品#1', '模拟标题2 · 商品#1', '模拟标题3 · 商品#1'],
+        }),
+        variantNo: 3,
+        source: 'content_center',
+        diagnosisReportId: null,
+        createdBy: 1,
+        createdAt: now,
+        productName: '演示商品 A',
+        categoryName: '日用',
+        pieceCount: 3,
+        previewText: '1. 模拟标题1 · 商品#1\n2. 模拟标题2 · 商品#1\n3. 模拟标题3 · 商品#1',
+      },
+      {
+        id: 102,
+        productId: 2,
+        contentType: 'selling_point',
+        contentText: JSON.stringify({
+          v: 1,
+          texts: ['卖点A', '卖点B', '卖点C', '卖点D', '卖点E'],
+        }),
+        variantNo: 5,
+        source: 'diagnosis_plan',
+        diagnosisReportId: 9,
+        createdBy: 1,
+        createdAt: now,
+        productName: '演示商品 B',
+        categoryName: '服装',
+        pieceCount: 5,
+        previewText: '1. 卖点A\n2. 卖点B\n3. 卖点C\n4. 卖点D\n5. 卖点E',
+      },
+      {
+        id: 103,
+        productId: 1,
+        contentType: 'video_script',
+        contentText: JSON.stringify({
+          v: 1,
+          texts: ['开场钩子', '卖点展示', '转化收口'],
+        }),
+        variantNo: 3,
+        source: 'content_center',
+        diagnosisReportId: null,
+        createdBy: 1,
+        createdAt: now,
+        productName: '演示商品 A',
+        categoryName: '日用',
+        pieceCount: 3,
+        previewText: '【0–3秒】开场钩子\n【3–10秒】卖点展示\n【10–15秒】转化收口',
+      },
+    ]
+    const filtered = all.filter((item) => {
+      if (params?.contentType && item.contentType !== params.contentType) return false
+      if (params?.productId != null && item.productId !== params.productId) return false
+      return true
+    })
+    return { list: filtered, total: filtered.length }
+  }
+
+  const search = new URLSearchParams({
+    page: String(page),
+    pageSize: String(pageSize),
+  })
+  if (params?.contentType) search.set('contentType', params.contentType)
+  if (params?.productId != null) search.set('productId', String(params.productId))
+  return request<ListContentsResult>(`/api/v1/contents?${search.toString()}`)
+}
+
+export async function fetchContentDetail(id: number): Promise<ContentListItemView> {
+  if (USE_MOCK) {
+    await delay(150)
+    const listed = await fetchContents({ page: 1, pageSize: 100 })
+    const found = listed.list.find((item) => item.id === id)
+    if (!found) throw new Error('内容不存在')
+    return found
+  }
+  return request<ContentListItemView>(`/api/v1/contents/${id}`)
+}
+
+/** 生成内容候选并落库；一次生成一条记录，candidates 为分条文案 */
 export async function generateContent(body: {
   productId: number
   contentType: ContentTypeCode
@@ -1314,44 +1453,34 @@ export async function generateContent(body: {
   if (USE_MOCK) {
     await delay(400)
     const now = new Date().toISOString()
+    let candidates: string[]
     if (body.contentType === 'video_script') {
-      const segments = [
-        { label: '0–3秒 · 开场钩子', text: `开场钩子：商品#${body.productId} 抓住注意力` },
-        { label: '3–10秒 · 卖点展示', text: `卖点展示：商品#${body.productId} 核心卖点口述` },
-        { label: '10–15秒 · 转化收口', text: `转化收口：引导下单，商品#${body.productId}` },
+      candidates = [
+        `开场钩子：商品#${body.productId} 抓住注意力`,
+        `卖点展示：商品#${body.productId} 核心卖点口述`,
+        `转化收口：引导下单，商品#${body.productId}`,
       ]
-      return {
-        items: segments.map((segment, index) => ({
-          id: Math.floor(Math.random() * 10000) + index + 1,
-          productId: body.productId,
-          contentType: body.contentType,
-          contentText: segment.text,
-          variantNo: index + 1,
-          source: 'content_center',
-          diagnosisReportId: body.diagnosisReportId ?? null,
-          createdBy: 1,
-          createdAt: now,
-        })),
-        llmMode: 'mock',
-      }
+    } else if (body.contentType === 'selling_point') {
+      candidates = Array.from({ length: 5 }, (_, index) => `模拟卖点 ${index + 1} · 商品#${body.productId}`)
+    } else {
+      candidates = Array.from({ length: 3 }, (_, index) => `模拟标题候选 ${index + 1} · 商品#${body.productId}`)
     }
-    const count = body.contentType === 'selling_point' ? 5 : 3
-    const label = body.contentType === 'selling_point' ? '模拟卖点' : '模拟标题候选'
+    const contentText = JSON.stringify({ v: 1, texts: candidates })
     return {
-      items: Array.from({ length: count }, (_, index) => {
-        const variantNo = index + 1
-        return {
-          id: Math.floor(Math.random() * 10000) + variantNo,
+      items: [
+        {
+          id: Math.floor(Math.random() * 10000) + 1,
           productId: body.productId,
           contentType: body.contentType,
-          contentText: `${label} ${variantNo} · 商品#${body.productId}`,
-          variantNo,
+          contentText,
+          variantNo: candidates.length,
           source: 'content_center',
           diagnosisReportId: body.diagnosisReportId ?? null,
           createdBy: 1,
           createdAt: now,
-        }
-      }),
+        },
+      ],
+      candidates,
       llmMode: 'mock',
     }
   }

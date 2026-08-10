@@ -18,9 +18,12 @@ describe('ContentService', () => {
   const contentRepository = {
     create: jest.fn((value: Partial<ContentItem>) => ({ ...value })),
     save: jest.fn<(...args: unknown[]) => Promise<ContentItem[]>>(),
+    findAndCount: jest.fn<(...args: unknown[]) => Promise<[ContentItem[], number]>>(),
+    findOne: jest.fn<(...args: unknown[]) => Promise<ContentItem | null>>(),
   };
   const productRepository = {
     findOne: jest.fn<(...args: unknown[]) => Promise<Product | null>>(),
+    find: jest.fn<(...args: unknown[]) => Promise<Product[]>>(),
   };
   const diagnosisRepository = {
     findOne: jest.fn<(...args: unknown[]) => Promise<DiagnosisReport | null>>(),
@@ -76,13 +79,18 @@ describe('ContentService', () => {
       contentType: 'title',
     });
 
-    expect(result.items).toHaveLength(TITLE_CANDIDATE_COUNT);
-    expect(result.items.map((item) => item.contentText)).toEqual([
-      '标题A',
-      '标题B',
-      '标题C',
-    ]);
+    expect(result.items).toHaveLength(1);
+    expect(result.candidates).toEqual(['标题A', '标题B', '标题C']);
     expect(result.items[0]?.productId).toBe(7);
+    expect(result.items[0]?.variantNo).toBe(TITLE_CANDIDATE_COUNT);
+    expect(contentRepository.save).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({
+          contentType: 'title',
+          variantNo: TITLE_CANDIDATE_COUNT,
+        }),
+      ]),
+    );
     expect(auditLogRepository.save).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'content.generate.title',
@@ -108,9 +116,10 @@ describe('ContentService', () => {
       contentType: 'selling_point',
     });
 
-    expect(result.items).toHaveLength(SELLING_POINT_COUNT);
+    expect(result.items).toHaveLength(1);
+    expect(result.candidates).toHaveLength(SELLING_POINT_COUNT);
     expect(result.items[0]?.contentType).toBe('selling_point');
-    expect(result.items.map((item) => item.contentText)).toEqual([
+    expect(result.candidates).toEqual([
       'UPF50+ 防晒',
       '冰感透气',
       '轻薄不闷热',
@@ -155,14 +164,14 @@ describe('ContentService', () => {
       contentType: 'video_script',
     });
 
-    expect(result.items).toHaveLength(VIDEO_SCRIPT_SEGMENTS.length);
-    expect(result.items[0]?.contentType).toBe('video_script');
-    expect(result.items.map((item) => item.contentText)).toEqual([
+    expect(result.items).toHaveLength(1);
+    expect(result.candidates).toEqual([
       '开场：夏天出门还怕晒吗？',
       '展示：UPF50+ 冰感透气',
       '收口：点击下方下单',
     ]);
-    expect(result.items.map((item) => item.variantNo)).toEqual([1, 2, 3]);
+    expect(result.items[0]?.contentType).toBe('video_script');
+    expect(result.items[0]?.variantNo).toBe(VIDEO_SCRIPT_SEGMENTS.length);
     expect(auditLogRepository.save).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'content.generate.video_script',
@@ -220,5 +229,102 @@ describe('ContentService', () => {
       service.generate(3, { productId: 7, contentType: 'video_script' }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(contentRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('lists contents filtered by productId with product name', async () => {
+    contentRepository.findAndCount.mockResolvedValue([
+      [
+        {
+          id: '11',
+          productId: '7',
+          contentType: 'title',
+          contentText: '标题A',
+          variantNo: 1,
+          source: 'content_center',
+          diagnosisReportId: null,
+          createdBy: '3',
+          createdAt: new Date('2026-08-10T05:00:00.000Z'),
+        } as ContentItem,
+      ],
+      1,
+    ]);
+    productRepository.find.mockResolvedValue([
+      { id: '7', productName: '冰丝防晒衣', categoryName: '服装' } as Product,
+    ]);
+
+    const result = await service.list({
+      productId: 7,
+      page: 1,
+      pageSize: 20,
+    });
+
+    expect(result.total).toBe(1);
+    expect(result.list[0]?.productId).toBe(7);
+    expect(result.list[0]?.productName).toBe('冰丝防晒衣');
+    expect(result.list[0]?.previewText).toBe('标题A');
+    expect(result.list[0]?.pieceCount).toBe(1);
+    expect(contentRepository.findAndCount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ productId: '7' }),
+      }),
+    );
+  });
+
+  it('gets content detail by id', async () => {
+    contentRepository.findOne.mockResolvedValue({
+      id: '22',
+      productId: '7',
+      contentType: 'selling_point',
+      contentText: '冰感透气',
+      variantNo: 2,
+      source: 'content_center',
+      diagnosisReportId: '9',
+      createdBy: '3',
+      createdAt: new Date('2026-08-10T05:00:00.000Z'),
+    } as ContentItem);
+    productRepository.find.mockResolvedValue([
+      { id: '7', productName: '冰丝防晒衣', categoryName: '服装' } as Product,
+    ]);
+
+    const detail = await service.getById(22);
+    expect(detail.id).toBe(22);
+    expect(detail.productName).toBe('冰丝防晒衣');
+    expect(detail.diagnosisReportId).toBe(9);
+  });
+
+  it('throws when content detail missing', async () => {
+    contentRepository.findOne.mockResolvedValue(null);
+    await expect(service.getById(404)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('lists batch json content as one preview item', async () => {
+    contentRepository.findAndCount.mockResolvedValue([
+      [
+        {
+          id: '30',
+          productId: '7',
+          contentType: 'video_script',
+          contentText: JSON.stringify({
+            v: 1,
+            texts: ['开场', '卖点', '收口'],
+          }),
+          variantNo: 3,
+          source: 'content_center',
+          diagnosisReportId: null,
+          createdBy: '3',
+          createdAt: new Date('2026-08-10T05:00:00.000Z'),
+        } as ContentItem,
+      ],
+      1,
+    ]);
+    productRepository.find.mockResolvedValue([
+      { id: '7', productName: '羽绒服', categoryName: '服饰' } as Product,
+    ]);
+
+    const result = await service.list({ page: 1, pageSize: 20 });
+    expect(result.list).toHaveLength(1);
+    expect(result.list[0]?.pieceCount).toBe(3);
+    expect(result.list[0]?.previewText).toContain('0–3秒');
+    expect(result.list[0]?.previewText).toContain('开场');
   });
 });

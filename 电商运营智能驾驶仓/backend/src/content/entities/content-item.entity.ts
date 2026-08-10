@@ -1,6 +1,6 @@
 import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
 
-/** 内容中心生成结果；标题类同一批次用 variant_no 区分候选 */
+/** 内容中心生成结果；一次生成任务一行，content_text 存批量 JSON（v:1,texts[]） */
 @Entity({ name: 'content_item' })
 export class ContentItem {
   @PrimaryGeneratedColumn({ type: 'bigint' })
@@ -15,6 +15,7 @@ export class ContentItem {
   @Column({ name: 'content_text', type: 'text' })
   contentText!: string;
 
+  /** 一次生成内的条目数（标题候选数 / 卖点数 / 分镜数） */
   @Column({ name: 'variant_no', type: 'smallint', default: 1 })
   variantNo!: number;
 

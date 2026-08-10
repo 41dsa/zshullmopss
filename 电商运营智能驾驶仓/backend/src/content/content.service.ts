@@ -5,12 +5,17 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { FindOptionsWhere, In, Repository } from 'typeorm';
 import { AgentWorkerClient } from '../common/agent/agent-worker.client';
 import { DiagnosisReport } from '../platform/entities/diagnosis-report.entity';
 import { ProductOperationLog } from '../platform/entities/product-operation-log.entity';
 import { Product } from '../platform/entities/product.entity';
 import { AuditLog } from '../task/entities/audit-log.entity';
+import {
+  buildBatchContentText,
+  formatBatchPreview,
+  parseBatchTexts,
+} from './content-batch.util';
 import { ContentItem } from './entities/content-item.entity';
 
 /** 标题候选约定数量 */
@@ -38,9 +43,27 @@ export interface ContentItemView {
   createdAt: string;
 }
 
+/** 列表/详情：附带关联商品名；previewText 为可读摘要（一次生成多条合并） */
+export interface ContentListItemView extends ContentItemView {
+  productName: string | null;
+  categoryName: string | null;
+  /** 一次生成任务内的条目数 */
+  pieceCount: number;
+  /** 列表展示用摘要（非原始 JSON） */
+  previewText: string;
+}
+
 export interface GenerateContentResult {
+  /** 一次生成对应一条落库记录 */
   items: ContentItemView[];
+  /** 本次生成的文案条目（便于前端分条展示） */
+  candidates: string[];
   llmMode: string | null;
+}
+
+export interface ListContentsResult {
+  list: ContentListItemView[];
+  total: number;
 }
 
 interface AgentContentPayload {
@@ -70,6 +93,69 @@ export class ContentService {
     private readonly auditLogRepository: Repository<AuditLog>,
     private readonly agentWorkerClient: AgentWorkerClient,
   ) {}
+
+  /**
+   * 内容列表：按类型 / 商品筛选，分页，附带关联商品名称。
+   */
+  async list(params: {
+    contentType?: string;
+    productId?: number;
+    page: number;
+    pageSize: number;
+  }): Promise<ListContentsResult> {
+    const page = Math.max(1, params.page);
+    const pageSize = Math.min(100, Math.max(1, params.pageSize));
+
+    const where: FindOptionsWhere<ContentItem> = {};
+    if (params.contentType) {
+      where.contentType = params.contentType;
+    }
+    if (params.productId != null) {
+      where.productId = String(params.productId);
+    }
+
+    const [rows, total] = await this.contentRepository.findAndCount({
+      where,
+      order: { createdAt: 'DESC', id: 'DESC' },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    });
+
+    const productMap = await this.loadProductMap(
+      rows.map((row) => row.productId),
+    );
+    return {
+      list: rows.map((row) => toListItemView(row, productMap.get(row.productId))),
+      total,
+    };
+  }
+
+  /**
+   * 内容详情：校验存在并返回关联商品信息。
+   */
+  async getById(id: number): Promise<ContentListItemView> {
+    const row = await this.contentRepository.findOne({
+      where: { id: String(id) },
+    });
+    if (!row) {
+      throw new NotFoundException('内容不存在');
+    }
+    const productMap = await this.loadProductMap([row.productId]);
+    return toListItemView(row, productMap.get(row.productId));
+  }
+
+  private async loadProductMap(
+    productIds: string[],
+  ): Promise<Map<string, Product>> {
+    const uniqueIds = [...new Set(productIds.filter(Boolean))];
+    if (uniqueIds.length === 0) {
+      return new Map();
+    }
+    const products = await this.productRepository.find({
+      where: { id: In(uniqueIds) },
+    });
+    return new Map(products.map((product) => [product.id, product]));
+  }
 
   /**
    * 生成内容并落库。支持 title / selling_point / video_script；不调用任何平台发布接口。
@@ -175,22 +261,23 @@ export class ContentService {
       throw new BadRequestException(`${label}生成失败：${errorMessage}`);
     }
 
-    const saved = await this.contentRepository.save(
-      texts.map((text, index) =>
-        this.contentRepository.create({
-          productId: product.id,
-          contentType,
-          contentText: text.slice(0, 2000),
-          variantNo: index + 1,
-          source,
-          diagnosisReportId,
-          createdBy: String(userId),
-        }),
-      ),
-    );
+    const savedRows = await this.contentRepository.save([
+      this.contentRepository.create({
+        productId: product.id,
+        contentType,
+        contentText: buildBatchContentText(texts).slice(0, 16000),
+        variantNo: texts.length,
+        source,
+        diagnosisReportId,
+        createdBy: String(userId),
+      }),
+    ]);
+    const saved = savedRows[0];
+    if (!saved) {
+      throw new BadRequestException(`${label}落库失败`);
+    }
 
-    const items = saved.map(toContentView);
-    const firstId = items[0]?.id ?? null;
+    const item = toContentView(saved);
     await this.writeSideEffects({
       userId,
       productId: product.id,
@@ -199,11 +286,11 @@ export class ContentService {
       inputSummary: `productId=${body.productId};contentType=${contentType};diagnosisReportId=${
         body.diagnosisReportId ?? 'n/a'
       }`,
-      outputSummary: `count=${items.length};firstId=${firstId};source=${source};llm=${llmMode ?? 'n/a'}`,
-      refId: firstId != null ? String(firstId) : null,
+      outputSummary: `count=1;pieces=${texts.length};id=${item.id};source=${source};llm=${llmMode ?? 'n/a'}`,
+      refId: String(item.id),
     });
 
-    return { items, llmMode };
+    return { items: [item], candidates: texts, llmMode };
   }
 
   private async writeSideEffects(params: {
@@ -314,5 +401,19 @@ function toContentView(row: ContentItem): ContentItemView {
       row.diagnosisReportId == null ? null : Number(row.diagnosisReportId),
     createdBy: row.createdBy == null ? null : Number(row.createdBy),
     createdAt: (row.createdAt ?? new Date()).toISOString(),
+  };
+}
+
+function toListItemView(
+  row: ContentItem,
+  product: Product | undefined,
+): ContentListItemView {
+  const texts = parseBatchTexts(row.contentText);
+  return {
+    ...toContentView(row),
+    productName: product?.productName ?? null,
+    categoryName: product?.categoryName ?? null,
+    pieceCount: texts.length,
+    previewText: formatBatchPreview(row.contentText, row.contentType),
   };
 }
