@@ -1268,6 +1268,24 @@ export async function postAssistantMessage(
   )
 }
 
+/** 人工确认后将助手建议转为任务草稿；不写平台 */
+export async function createTaskFromAssistantMessage(
+  messageId: number,
+  body?: { assigneeId?: number; dueAt?: string; title?: string; steps?: string[] },
+): Promise<{ taskId: number }> {
+  if (USE_MOCK) {
+    await delay(250)
+    return { taskId: Math.floor(Math.random() * 10000) + 300 }
+  }
+  return request<{ taskId: number }>(
+    `/api/v1/assistant/messages/${messageId}/create-task`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    },
+  )
+}
+
 export interface OptimizationPlanView {
   id: number
   diagnosisReportId: number

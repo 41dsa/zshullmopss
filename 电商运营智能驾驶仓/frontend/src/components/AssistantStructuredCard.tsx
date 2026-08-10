@@ -107,12 +107,27 @@ function formatChangeDesc(item: EvidenceItem): string {
 /**
  * 助手结构化结论卡片：分层展示结论 / 影响 / 原因 / 建议 / 数据依据。
  * 仅在后端校验通过（含 evidence）时渲染；无依据结论不得走此组件。
+ * 「创建任务」须人工确认，建议为空时禁用。
  */
 export default function AssistantStructuredCard({
   data,
+  onCreateTask,
+  onOpenTaskCenter,
+  createTaskLoading = false,
+  createTaskMessage = '',
+  createTaskError = '',
 }: {
   data: AssistantStructuredResult
+  onCreateTask?: () => void
+  /** 创建成功后跳转任务中心 */
+  onOpenTaskCenter?: () => void
+  createTaskLoading?: boolean
+  createTaskMessage?: string
+  createTaskError?: string
 }) {
+  const canCreateTask =
+    Boolean(data.canCreateTask) && data.suggestions.some((item) => item.trim().length > 0)
+
   return (
     <div className="mt-2 rounded-xl border border-[#dbeafe] bg-[#f8fbff] overflow-hidden">
       <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-[#e0e7ff] bg-white/70">
@@ -205,6 +220,44 @@ export default function AssistantStructuredCard({
             </table>
           </div>
         </section>
+
+        {onCreateTask ? (
+          <section className="pt-1 border-t border-[#e0e7ff] space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={!canCreateTask || createTaskLoading}
+                onClick={onCreateTask}
+                className="px-3 py-1.5 rounded-lg text-[12px] font-medium bg-[#2563eb] text-white hover:bg-[#1d4ed8] disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                {createTaskLoading ? '创建中…' : '创建任务'}
+              </button>
+              <span className="text-[10px] text-[#9ca3af]">
+                确认后生成任务草稿，不会自动修改平台
+              </span>
+            </div>
+            {!canCreateTask ? (
+              <p className="text-[11px] text-[#9ca3af]">无可执行建议，暂不能转任务</p>
+            ) : null}
+            {createTaskMessage ? (
+              <p className="text-[11px] text-[#059669] flex items-center gap-2 flex-wrap">
+                <span>{createTaskMessage}</span>
+                {onOpenTaskCenter ? (
+                  <button
+                    type="button"
+                    className="text-[#2563eb] hover:underline"
+                    onClick={onOpenTaskCenter}
+                  >
+                    前往任务中心
+                  </button>
+                ) : null}
+              </p>
+            ) : null}
+            {createTaskError ? (
+              <p className="text-[11px] text-[#dc2626]">{createTaskError}</p>
+            ) : null}
+          </section>
+        ) : null}
       </div>
     </div>
   )

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import AssistantStructuredCard from '@/components/AssistantStructuredCard'
 import {
   createAssistantSession,
+  createTaskFromAssistantMessage,
   fetchAssistantMessages,
   postAssistantMessage,
   type AiMessageView,
@@ -64,6 +66,7 @@ function toUiMessage(row: AiMessageView): UiMessage {
 }
 
 export default function AIAssistant() {
+  const navigate = useNavigate()
   const [messages, setMessages] = useState<UiMessage[]>([
     {
       id: 'welcome',
@@ -77,7 +80,55 @@ export default function AIAssistant() {
   const [activeScene, setActiveScene] = useState<AssistantSceneCode | null>(null)
   const [error, setError] = useState('')
   const [lastTraceId, setLastTraceId] = useState('')
+  /** 按助手消息 id 记录转任务反馈 */
+  const [createTaskByMessageId, setCreateTaskByMessageId] = useState<
+    Record<number, { loading?: boolean; message?: string; error?: string }>
+  >({})
   const bottomRef = useRef<HTMLDivElement>(null)
+
+  const runCreateTaskFromMessage = useCallback(
+    async (messageId: number, structured: AssistantStructuredResult) => {
+      if (!structured.canCreateTask || structured.suggestions.length === 0) {
+        setCreateTaskByMessageId((prev) => ({
+          ...prev,
+          [messageId]: { error: '无可执行建议，暂不能转任务' },
+        }))
+        return
+      }
+      // 必须人工确认；取消则不创建
+      const confirmed = window.confirm(
+        `确认将本条建议创建为任务草稿？\n将按建议生成步骤，不会自动修改平台商品。`,
+      )
+      if (!confirmed) return
+
+      setCreateTaskByMessageId((prev) => ({
+        ...prev,
+        [messageId]: { loading: true },
+      }))
+      try {
+        const result = await createTaskFromAssistantMessage(messageId, {
+          title: (structured.attribution || structured.suggestions[0] || '助手建议').slice(
+            0,
+            256,
+          ),
+        })
+        setCreateTaskByMessageId((prev) => ({
+          ...prev,
+          [messageId]: {
+            message: `任务已创建 · 编号 ${result.taskId}`,
+          },
+        }))
+      } catch (err) {
+        setCreateTaskByMessageId((prev) => ({
+          ...prev,
+          [messageId]: {
+            error: err instanceof Error ? err.message : '创建任务失败',
+          },
+        }))
+      }
+    },
+    [navigate],
+  )
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -300,7 +351,24 @@ export default function AIAssistant() {
                 >
                   {msg.content}
                 </div>
-                {!isUser && msg.structuredResult ? (
+                {!isUser && msg.structuredResult && typeof msg.id === 'number' ? (
+                  <AssistantStructuredCard
+                    data={msg.structuredResult}
+                    onCreateTask={() => {
+                      void runCreateTaskFromMessage(msg.id as number, msg.structuredResult!)
+                    }}
+                    onOpenTaskCenter={() => {
+                      const text = createTaskByMessageId[msg.id as number]?.message ?? ''
+                      const match = text.match(/编号\s+(\d+)/)
+                      const taskId = match?.[1]
+                      if (taskId) navigate(`/tasks?taskId=${taskId}`)
+                      else navigate('/tasks')
+                    }}
+                    createTaskLoading={Boolean(createTaskByMessageId[msg.id]?.loading)}
+                    createTaskMessage={createTaskByMessageId[msg.id]?.message ?? ''}
+                    createTaskError={createTaskByMessageId[msg.id]?.error ?? ''}
+                  />
+                ) : !isUser && msg.structuredResult ? (
                   <AssistantStructuredCard data={msg.structuredResult} />
                 ) : null}
                 {!isUser && msg.canRetry && msg.retryContent ? (

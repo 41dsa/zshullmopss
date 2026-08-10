@@ -184,9 +184,11 @@ export class TaskService {
       dueAt?: string;
       steps: string[];
       productId?: number;
-      /** 默认 manual；诊断转任务传 ai_suggestion */
+      /** 默认 manual；诊断/助手转任务传 ai_suggestion */
       source?: 'manual' | 'ai_suggestion' | 'ai_auto';
       diagnosisReportId?: number;
+      /** 助手会话转任务时关联 ai_session */
+      aiSessionId?: number;
     },
   ): Promise<{ taskId: number }> {
     assertCanAccessTasks(user);
@@ -223,7 +225,7 @@ export class TaskService {
           productId: body.productId != null ? String(body.productId) : null,
           diagnosisReportId:
             body.diagnosisReportId != null ? String(body.diagnosisReportId) : null,
-          aiSessionId: null,
+          aiSessionId: body.aiSessionId != null ? String(body.aiSessionId) : null,
           remindSent: false,
         }),
       );

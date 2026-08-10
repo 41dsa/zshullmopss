@@ -8,8 +8,10 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { Repository } from 'typeorm';
+import { RequestUser } from '../auth/jwt.strategy';
 import { AgentWorkerClient } from '../common/agent/agent-worker.client';
 import { AuditLog } from '../task/entities/audit-log.entity';
+import { TaskService } from '../task/task.service';
 import { AiMessage } from './entities/ai-message.entity';
 import { AiSession } from './entities/ai-session.entity';
 import {
@@ -76,6 +78,7 @@ export class AssistantService {
     @InjectRepository(AuditLog)
     private readonly auditLogRepository: Repository<AuditLog>,
     private readonly agentWorkerClient: AgentWorkerClient,
+    private readonly taskService: TaskService,
   ) {}
 
   async createSession(
@@ -242,6 +245,102 @@ export class AssistantService {
       traceId,
       canRetry,
     };
+  }
+
+  /**
+   * 将助手结构化建议转为任务草稿（须前端人工确认后调用）。
+   * - 仅本人会话下的 assistant 消息
+   * - 必须有可执行建议（或 body.steps）
+   * - source=ai_suggestion；关联 aiSessionId；messageId 写入审计
+   * - 不触发任何平台写操作
+   */
+  async createTaskFromMessage(
+    user: RequestUser,
+    messageId: number,
+    body: {
+      assigneeId?: number;
+      dueAt?: string;
+      title?: string;
+      steps?: string[];
+    },
+  ): Promise<{ taskId: number }> {
+    const message = await this.messageRepository.findOne({
+      where: { id: String(messageId) },
+    });
+    if (!message) {
+      throw new NotFoundException('消息不存在');
+    }
+    if (message.role !== 'assistant') {
+      throw new BadRequestException('仅可将助手回复转为任务');
+    }
+
+    const session = await this.requireOwnSession(Number(user.id), Number(message.sessionId));
+    const validated = validateStructuredResult(message.structuredJson);
+    if (validated.status !== 'ok' || !validated.structuredResult) {
+      throw new BadRequestException('该消息缺少已验证的结构化建议，无法转任务');
+    }
+
+    const structured = validated.structuredResult;
+    const overrideSteps = (body.steps ?? [])
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0);
+    const suggestionSteps = structured.suggestions
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0);
+
+    // 无建议且未传 steps → 禁用转任务（与前端按钮禁用一致）
+    if (!structured.canCreateTask && overrideSteps.length === 0) {
+      throw new BadRequestException('当前结论不可转任务');
+    }
+    const steps = overrideSteps.length > 0 ? overrideSteps : suggestionSteps;
+    if (steps.length === 0) {
+      throw new BadRequestException('无可执行建议，无法创建任务');
+    }
+
+    const title = (
+      body.title?.trim() ||
+      structured.attribution ||
+      steps[0] ||
+      message.content
+    ).slice(0, 256);
+
+    const descriptionParts = [
+      `助手消息编号 ${message.id}`,
+      `会话编号 ${session.id}`,
+      structured.attribution ? `结论：${structured.attribution}` : null,
+      structured.gmvImpact ? `GMV 影响：${structured.gmvImpact}` : null,
+      structured.mainReasons.length > 0
+        ? `原因：${structured.mainReasons.join('；')}`
+        : null,
+    ].filter(Boolean);
+
+    const { taskId } = await this.taskService.createManualTask(user, {
+      title,
+      description: descriptionParts.join('\n'),
+      priority: 'medium',
+      assigneeId: body.assigneeId,
+      dueAt: body.dueAt,
+      steps,
+      source: 'ai_suggestion',
+      aiSessionId: Number(session.id),
+    });
+
+    await this.auditLogRepository.save(
+      this.auditLogRepository.create({
+        userId: String(user.id),
+        action: 'assistant.message.create_task',
+        module: 'assistant',
+        traceId: null,
+        inputSummary: `messageId=${messageId};sessionId=${session.id};assigneeId=${
+          body.assigneeId ?? user.id
+        }`,
+        toolResultSummary: null,
+        outputSummary: `taskId=${taskId};source=ai_suggestion;messageId=${messageId};sessionId=${session.id}`,
+        success: true,
+      }),
+    );
+
+    return { taskId };
   }
 
   private async requireOwnSession(userId: number, sessionId: number): Promise<AiSession> {

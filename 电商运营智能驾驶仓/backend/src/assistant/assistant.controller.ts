@@ -11,6 +11,7 @@ import { CurrentUser } from '../common/auth/current-user.decorator';
 import { Roles } from '../common/auth/roles.decorator';
 import { AssistantService } from './assistant.service';
 import { CreateSessionDto } from './dto/create-session.dto';
+import { CreateTaskFromMessageDto } from './dto/create-task-from-message.dto';
 import { PostMessageDto } from './dto/post-message.dto';
 
 @Controller('assistant')
@@ -45,5 +46,18 @@ export class AssistantController {
     @Body() body: PostMessageDto,
   ) {
     return this.assistantService.postMessage(Number(user.id), sessionId, body.content);
+  }
+
+  /**
+   * 人工确认后将助手建议转为任务草稿；source=ai_suggestion，不写平台。
+   */
+  @Post('messages/:messageId/create-task')
+  @Roles('operator', 'ops_lead', 'admin')
+  createTaskFromMessage(
+    @CurrentUser() user: RequestUser,
+    @Param('messageId', ParseIntPipe) messageId: number,
+    @Body() body: CreateTaskFromMessageDto,
+  ) {
+    return this.assistantService.createTaskFromMessage(user, messageId, body);
   }
 }
