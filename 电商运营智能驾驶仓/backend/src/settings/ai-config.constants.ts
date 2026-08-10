@@ -112,6 +112,44 @@ export const AI_CONFIG_DEFS: ReadonlyArray<{
     defaultValue: '4',
     description: '协作最大轮次（含 planner/resolver；建议 3–6）',
   },
+  {
+    key: 'external_workflow.coze.enabled',
+    defaultValue: '0',
+    description: 'Coze 外部工作流总开关：0 关闭（默认）| 1 开启',
+  },
+  {
+    key: 'external_workflow.dify.enabled',
+    defaultValue: '0',
+    description: 'Dify 外部工作流总开关：0 关闭（默认）| 1 开启',
+  },
+  {
+    key: 'external_workflow.on_error',
+    defaultValue: 'skip',
+    description: '外部专家失败策略：skip | fallback_local | fail_run（默认 skip）',
+  },
+  {
+    key: 'external_workflow.dify.api_base',
+    defaultValue: 'https://api.dify.ai/v1',
+    description: 'Dify Service API Base URL（云或自托管）',
+  },
+  {
+    key: 'external_workflow.dify.api_key',
+    defaultValue: '',
+    description: 'Dify 应用 API Key（加密存储；也可在专家 providerConfig 覆盖）',
+    secret: true,
+  },
+  {
+    key: 'external_workflow.coze.api_base',
+    defaultValue: 'https://api.coze.cn',
+    description:
+      'Coze/扣子 API Base：国内 https://api.coze.cn；国际 https://api.coze.com',
+  },
+  {
+    key: 'external_workflow.coze.api_key',
+    defaultValue: '',
+    description: 'Coze 个人访问令牌 PAT（加密存储；也可在专家 providerConfig 覆盖）',
+    secret: true,
+  },
 ];
 
 export const AI_CONFIG_SECRET_KEYS = new Set(

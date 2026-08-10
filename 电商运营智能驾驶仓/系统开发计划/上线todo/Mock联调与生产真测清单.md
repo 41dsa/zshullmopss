@@ -75,6 +75,19 @@
 | 测试环境 | `MOCK_OK`：JWT + localStorage 可验收登录鉴权 |
 | 生产/真测 | `NEED_REAL`：HTTPS、密钥轮换、短过期/Cookie 方案等见专文 |
 
+### 2.5 外部工作流（Coze / Dify · T4-01）
+
+| 项 | 内容 |
+| --- | --- |
+| 功能文档 | [`../AI运营助手/外部工作流平台接入.md`](../AI运营助手/外部工作流平台接入.md) |
+| 测试环境 | `MOCK_OK`：`EXTERNAL_WORKFLOW_USE_MOCK=1` 或市场页「Mock 探测」；协作失败策略 skip/fallback |
+| 生产/真测 | `NEED_REAL`：真实 Dify App Key / Coze PAT + Bot ID |
+| 真测清单 | - [ ] Dify 云/自托管真实 Key 跑通一次协作（`NEED_REAL`） |
+|  | - [ ] Coze 真实 Bot 跑通一次协作（`NEED_REAL`） |
+|  | - [ ] 关闭 Provider 总开关后确认无出站（`MOCK_OK` 可验） |
+|  | - [ ] 市场页「探测连通」成功并写入审计 `agent_market.provider.probe`（`MOCK_OK`/`NEED_REAL`） |
+|  | - [ ] 协作完成审计含 `externalProviders` 耗时摘要（`MOCK_OK`） |
+
 ---
 
 ## 3. 后续登记规则
@@ -105,4 +118,5 @@
 
 | 版本 | 日期 | 说明 |
 | --- | --- | --- |
+| V1.1 | 2026-08-10 | 增补 T4-01 外部工作流（Coze/Dify）Mock/真测项 |
 | V1.0 | 2026-08-10 | 登记平台连接 / 同步预告 / LLM；约定 Mock 不阻塞 MVP 验收 |

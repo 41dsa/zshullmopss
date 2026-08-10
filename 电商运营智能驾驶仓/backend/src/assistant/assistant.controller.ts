@@ -18,6 +18,13 @@ import { PostMessageDto } from './dto/post-message.dto';
 export class AssistantController {
   constructor(private readonly assistantService: AssistantService) {}
 
+  /** T4-01 波次 E：场景入口可展示的外部专家直聊通道 */
+  @Get('external-scenes')
+  @Roles('operator', 'ops_lead', 'admin')
+  listExternalScenes() {
+    return this.assistantService.listExternalScenes();
+  }
+
   @Post('sessions')
   @Roles('operator', 'ops_lead', 'admin')
   createSession(@CurrentUser() user: RequestUser, @Body() body: CreateSessionDto) {
@@ -37,6 +44,7 @@ export class AssistantController {
   /**
    * 提问/追问：落库 user 消息 → Agent 编排 → 校验 structuredResult → 落库 assistant。
    * 缺 evidence 时 structureStatus=degraded，仅返回纯文本。
+   * 外部场景 ext_* 走外部直聊，不走本地 Tool。
    */
   @Post('sessions/:sessionId/messages')
   @Roles('operator', 'ops_lead', 'admin')

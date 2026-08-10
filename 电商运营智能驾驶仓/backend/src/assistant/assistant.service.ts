@@ -8,6 +8,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { Repository } from 'typeorm';
+import { AgentMarketService } from '../agent-market/agent-market.service';
 import { RequestUser } from '../auth/jwt.strategy';
 import { AgentWorkerClient } from '../common/agent/agent-worker.client';
 import { AuditLog } from '../task/entities/audit-log.entity';
@@ -15,7 +16,9 @@ import { TaskService } from '../task/task.service';
 import { AiMessage } from './entities/ai-message.entity';
 import { AiSession } from './entities/ai-session.entity';
 import {
+  externalAgentCodeFromScene,
   isAssistantSceneCode,
+  isExternalSceneCode,
   sceneTitle,
   type AssistantSceneCode,
 } from './scene-codes';
@@ -32,6 +35,14 @@ export interface CreateSessionResult {
   sessionId: number;
   sceneCode: AssistantSceneCode;
   title: string | null;
+}
+
+export interface ExternalSceneView {
+  sceneCode: string;
+  agentCode: string;
+  label: string;
+  provider: string;
+  description: string | null;
 }
 
 export interface AiMessageView {
@@ -64,6 +75,7 @@ interface AgentAssistantPayload {
   structureStatus?: string;
   llm?: { mode?: string };
   toolResults?: Record<string, unknown>;
+  providerMeta?: Record<string, unknown>;
 }
 
 @Injectable()
@@ -79,7 +91,22 @@ export class AssistantService {
     private readonly auditLogRepository: Repository<AuditLog>,
     private readonly agentWorkerClient: AgentWorkerClient,
     private readonly taskService: TaskService,
+    private readonly agentMarketService: AgentMarketService,
   ) {}
+
+  /** 场景快捷入口：可聊的外部专家（已上架 + Provider 总开关） */
+  async listExternalScenes(): Promise<{ list: ExternalSceneView[] }> {
+    const { list } = await this.agentMarketService.listEnabledExternalForChat();
+    return {
+      list: list.map((item) => ({
+        sceneCode: `ext_${item.agentCode}`,
+        agentCode: item.agentCode,
+        label: item.name,
+        provider: item.provider,
+        description: null,
+      })),
+    };
+  }
 
   async createSession(
     userId: number,
@@ -87,12 +114,23 @@ export class AssistantService {
   ): Promise<CreateSessionResult> {
     if (!isAssistantSceneCode(body.sceneCode)) {
       throw new BadRequestException(
-        `非法 sceneCode：${body.sceneCode}。允许值：analyze_sales / analyze_product / daily_report / optimize_product / analyze_competitor / free_text`,
+        `非法 sceneCode：${body.sceneCode}。允许值：analyze_sales / analyze_product / daily_report / optimize_product / analyze_competitor / free_text / ext_<agentCode>`,
       );
     }
 
     const sceneCode = body.sceneCode;
-    const title = sceneTitle(sceneCode, body.question);
+    let externalLabel: string | undefined;
+    if (isExternalSceneCode(sceneCode)) {
+      const agentCode = externalAgentCodeFromScene(sceneCode);
+      if (!agentCode) {
+        throw new BadRequestException(`非法外部场景：${sceneCode}`);
+      }
+      const agent =
+        await this.agentMarketService.resolveExternalAgentForChat(agentCode);
+      externalLabel = agent.name;
+    }
+
+    const title = sceneTitle(sceneCode, body.question, externalLabel);
     const now = new Date();
     const saved = await this.sessionRepository.save(
       this.sessionRepository.create({
@@ -166,20 +204,23 @@ export class AssistantService {
     let toolSummary: string | null = null;
 
     try {
-      agentRaw = (await this.agentWorkerClient.invoke('assistant', {
-        sceneCode,
-        payload: {
-          question: text,
-          sessionId,
-          productId: null,
-        },
-      })) as AgentAssistantPayload;
+      if (isExternalSceneCode(sceneCode)) {
+        agentRaw = await this.invokeExternalChat(sceneCode, text, sessionId);
+      } else {
+        agentRaw = (await this.agentWorkerClient.invoke('assistant', {
+          sceneCode,
+          payload: {
+            question: text,
+            sessionId,
+            productId: null,
+          },
+        })) as AgentAssistantPayload;
+      }
 
       if (agentRaw.status === 'error') {
         throw new Error(agentRaw.message || '助手编排失败');
       }
 
-      // 服务端二次校验：缺 evidence 则降级纯文本（与 Agent 校验双保险）
       const validated = validateStructuredResult(agentRaw.structuredResult);
       structureStatus = validated.status;
       structured = validated.structuredResult;
@@ -196,7 +237,9 @@ export class AssistantService {
         );
       }
 
-      toolSummary = summarizeTools(agentRaw.toolResults);
+      toolSummary = isExternalSceneCode(sceneCode)
+        ? summarizeExternalMeta(agentRaw.providerMeta)
+        : summarizeTools(agentRaw.toolResults);
       success = true;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -213,7 +256,6 @@ export class AssistantService {
         sessionId: session.id,
         role: 'assistant',
         content: assistantContent.slice(0, 8000),
-        // 仅落库已通过 evidence 校验的结构，避免历史回看时误展示未验证卡片
         structuredJson: structured as Record<string, unknown> | null,
       }),
     );
@@ -230,7 +272,7 @@ export class AssistantService {
         inputSummary: `sessionId=${sessionId};sceneCode=${sceneCode};contentLen=${text.length}`,
         toolResultSummary: toolSummary,
         outputSummary: `messageId=${assistantMsg.id};status=${success ? 'ok' : 'error'};structure=${structureStatus};llm=${
-          agentRaw?.llm?.mode ?? 'n/a'
+          agentRaw?.llm?.mode ?? (isExternalSceneCode(sceneCode) ? 'external' : 'n/a')
         }`,
         success,
       }),
@@ -247,13 +289,44 @@ export class AssistantService {
     };
   }
 
-  /**
-   * 将助手结构化建议转为任务草稿（须前端人工确认后调用）。
-   * - 仅本人会话下的 assistant 消息
-   * - 必须有可执行建议（或 body.steps）
-   * - source=ai_suggestion；关联 aiSessionId；messageId 写入审计
-   * - 不触发任何平台写操作
-   */
+  private async invokeExternalChat(
+    sceneCode: string,
+    question: string,
+    sessionId: number,
+  ): Promise<AgentAssistantPayload> {
+    const agentCode = externalAgentCodeFromScene(sceneCode);
+    if (!agentCode) {
+      throw new BadRequestException(`非法外部场景：${sceneCode}`);
+    }
+    const agent =
+      await this.agentMarketService.resolveExternalAgentForChat(agentCode);
+    const raw = (await this.agentWorkerClient.invoke('external-chat', {
+      sceneCode,
+      payload: {
+        question,
+        sessionId,
+        agentCode: agent.agentCode,
+        label: agent.name,
+        provider: agent.provider,
+        providerConfig: agent.providerConfig,
+        credentialRef: agent.credentialRef,
+      },
+    })) as AgentAssistantPayload & { status?: string; message?: string };
+
+    if (raw.status === 'error') {
+      throw new Error(raw.message || '外部工作流调用失败');
+    }
+
+    await this.agentMarketService.recordUsage([agent.agentCode]);
+    return {
+      status: 'ok',
+      content: String(raw.content || '').trim(),
+      structuredResult: raw.structuredResult,
+      providerMeta: raw.providerMeta,
+      llm: { mode: 'external' },
+    };
+  }
+
   async createTaskFromMessage(
     user: RequestUser,
     messageId: number,
@@ -288,7 +361,6 @@ export class AssistantService {
       .map((item) => item.trim())
       .filter((item) => item.length > 0);
 
-    // 无建议且未传 steps → 禁用转任务（与前端按钮禁用一致）
     if (!structured.canCreateTask && overrideSteps.length === 0) {
       throw new BadRequestException('当前结论不可转任务');
     }
@@ -351,14 +423,13 @@ export class AssistantService {
       throw new NotFoundException('会话不存在');
     }
     if (Number(session.userId) !== userId) {
-      throw new ForbiddenException('只能访问本人会话');
+      throw new ForbiddenException('无权访问该会话');
     }
     return session;
   }
 }
 
 function toMessageView(row: AiMessage): AiMessageView {
-  // 历史消息再校验一次，兼容旧数据或异常落库
   const validated = validateStructuredResult(row.structuredJson);
   return {
     id: Number(row.id),
@@ -371,14 +442,21 @@ function toMessageView(row: AiMessage): AiMessageView {
   };
 }
 
-function summarizeTools(toolResults: Record<string, unknown> | undefined): string | null {
+function summarizeTools(
+  toolResults: Record<string, unknown> | undefined,
+): string | null {
   if (!toolResults || typeof toolResults !== 'object') return null;
-  const parts = Object.entries(toolResults).map(([name, value]) => {
-    const status =
-      value && typeof value === 'object' && 'status' in value
-        ? String((value as { status?: unknown }).status)
-        : 'ok';
-    return `${name}:${status}`;
-  });
-  return parts.join(';').slice(0, 1000) || null;
+  const names = Object.keys(toolResults);
+  if (names.length === 0) return null;
+  return `tools=${names.join(',')}`;
+}
+
+function summarizeExternalMeta(
+  meta: Record<string, unknown> | undefined,
+): string | null {
+  if (!meta || typeof meta !== 'object') return 'provider=external';
+  const provider = meta.provider != null ? String(meta.provider) : 'external';
+  const latency =
+    typeof meta.latencyMs === 'number' ? `;latencyMs=${meta.latencyMs}` : '';
+  return `provider=${provider}${latency}`;
 }

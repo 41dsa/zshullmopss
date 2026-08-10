@@ -72,6 +72,19 @@ export interface AgentCollabPolicy {
   maxRounds: number;
 }
 
+export type ExternalWorkflowOnError = 'skip' | 'fallback_local' | 'fail_run';
+
+export interface ExternalWorkflowPolicy {
+  cozeEnabled: boolean;
+  difyEnabled: boolean;
+  onError: ExternalWorkflowOnError;
+  /** 仅 Nest→Worker 透传；前端 list 不暴露 */
+  difyApiBase: string;
+  difyApiKey: string;
+  cozeApiBase: string;
+  cozeApiKey: string;
+}
+
 export interface AuditLogSubjectRefs {
   taskTitle: string | null;
   contentPreview: string | null;
@@ -276,6 +289,32 @@ export class SettingsService {
       maxRounds: Number.isFinite(rounds)
         ? Math.min(8, Math.max(2, Math.trunc(rounds)))
         : 4,
+    };
+  }
+
+  /** Phase 4A：外部工作流总开关（默认全关，零出站） */
+  async getExternalWorkflowPolicy(): Promise<ExternalWorkflowPolicy> {
+    await this.ensureDefaults();
+    const map = await this.loadPlainMap();
+    const cozeRaw = (map.get('external_workflow.coze.enabled') || '0').trim();
+    const difyRaw = (map.get('external_workflow.dify.enabled') || '0').trim();
+    const onErrorRaw = (
+      map.get('external_workflow.on_error') || 'skip'
+    )
+      .trim()
+      .toLowerCase();
+    const onError: ExternalWorkflowOnError =
+      onErrorRaw === 'fallback_local' || onErrorRaw === 'fail_run'
+        ? onErrorRaw
+        : 'skip';
+    return {
+      cozeEnabled: cozeRaw === '1' || cozeRaw.toLowerCase() === 'true',
+      difyEnabled: difyRaw === '1' || difyRaw.toLowerCase() === 'true',
+      onError,
+      difyApiBase: (map.get('external_workflow.dify.api_base') || 'https://api.dify.ai/v1').trim(),
+      difyApiKey: (map.get('external_workflow.dify.api_key') || '').trim(),
+      cozeApiBase: (map.get('external_workflow.coze.api_base') || 'https://api.coze.cn').trim(),
+      cozeApiKey: (map.get('external_workflow.coze.api_key') || '').trim(),
     };
   }
 
@@ -674,6 +713,28 @@ export class SettingsService {
       return encryptCredential(trimmed, credentialsKey);
     }
 
+    if (key === 'external_workflow.dify.api_key') {
+      if (!trimmed) {
+        if (existing?.configValue) {
+          return existing.configValue;
+        }
+        return '';
+      }
+      const credentialsKey = this.configService.getOrThrow<string>('CREDENTIALS_KEY');
+      return encryptCredential(trimmed, credentialsKey);
+    }
+
+    if (key === 'external_workflow.coze.api_key') {
+      if (!trimmed) {
+        if (existing?.configValue) {
+          return existing.configValue;
+        }
+        return '';
+      }
+      const credentialsKey = this.configService.getOrThrow<string>('CREDENTIALS_KEY');
+      return encryptCredential(trimmed, credentialsKey);
+    }
+
     if (key === 'platform_write.enabled') {
       const value = trimmed === '1' || trimmed.toLowerCase() === 'true' ? '1' : '0';
       return value;
@@ -703,6 +764,23 @@ export class SettingsService {
         throw new BadRequestException('agent_collab.max_rounds 须为 2–8 整数');
       }
       return String(Math.trunc(n));
+    }
+
+    if (
+      key === 'external_workflow.coze.enabled' ||
+      key === 'external_workflow.dify.enabled'
+    ) {
+      return trimmed === '1' || trimmed.toLowerCase() === 'true' ? '1' : '0';
+    }
+
+    if (key === 'external_workflow.on_error') {
+      const mode = trimmed.toLowerCase();
+      if (mode !== 'skip' && mode !== 'fallback_local' && mode !== 'fail_run') {
+        throw new BadRequestException(
+          'external_workflow.on_error 须为 skip | fallback_local | fail_run',
+        );
+      }
+      return mode;
     }
 
     if (key === 'platform_write.allow_actions') {

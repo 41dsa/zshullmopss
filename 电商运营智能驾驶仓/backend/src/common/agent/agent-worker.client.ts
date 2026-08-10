@@ -7,7 +7,9 @@ export type AgentEndpoint =
   | 'optimize'
   | 'assistant'
   | 'content'
-  | 'collaborate';
+  | 'collaborate'
+  | 'provider-probe'
+  | 'external-chat';
 
 @Injectable()
 export class AgentWorkerClient {

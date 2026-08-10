@@ -117,10 +117,13 @@ export class AgentCollabService {
       );
     }
 
-    const enabledCatalog = await this.agentMarketService.listEnabledForCollab();
+    const externalPolicy = await this.settingsService.getExternalWorkflowPolicy();
+    const enabledCatalog = await this.agentMarketService.listEnabledForCollab(
+      externalPolicy,
+    );
     if (enabledCatalog.list.length === 0) {
       throw new ForbiddenException(
-        '当前无可用专家 Agent（均已下架或超日配额）；请在 Agent 市场上架',
+        '当前无可用专家 Agent（均已下架、超日配额或外部 Provider 未开启）；请在 Agent 市场/AI 配置中检查',
       );
     }
 
@@ -148,6 +151,7 @@ export class AgentCollabService {
           productId: body.productId ?? null,
           maxRounds: policy.maxRounds,
           allowedAgents: enabledCatalog.list,
+          externalWorkflow: externalPolicy,
         },
       })) as CollaborateWorkerResult;
 
@@ -195,6 +199,7 @@ export class AgentCollabService {
         conflict: Boolean(
           (workerResult.consensus as { conflict?: boolean } | null)?.conflict,
         ),
+        externalProviders: summarizeExternalProviderStats(workerMessages),
       });
 
       return this.toView(run, true);
@@ -271,4 +276,48 @@ export class AgentCollabService {
       }),
     );
   }
+}
+
+/** 从协作轨迹提取外部 Provider 耗时摘要（审计用，无密钥） */
+function summarizeExternalProviderStats(
+  messages: Array<{
+    role?: string;
+    agentCode?: string;
+    payload?: Record<string, unknown> | null;
+  }>,
+): Array<{
+  agentCode: string;
+  provider: string;
+  latencyMs: number | null;
+  via: string | null;
+}> {
+  const stats: Array<{
+    agentCode: string;
+    provider: string;
+    latencyMs: number | null;
+    via: string | null;
+  }> = [];
+  for (const item of messages) {
+    if (item.role !== 'agent') continue;
+    const payload = item.payload;
+    if (!payload || typeof payload !== 'object') continue;
+    const provider = String(payload.provider || '').trim().toLowerCase();
+    if (!provider || provider === 'local') continue;
+    const meta =
+      payload.providerMeta && typeof payload.providerMeta === 'object'
+        ? (payload.providerMeta as Record<string, unknown>)
+        : {};
+    const latencyRaw = meta.latencyMs;
+    const latencyMs =
+      typeof latencyRaw === 'number' && Number.isFinite(latencyRaw)
+        ? Math.trunc(latencyRaw)
+        : null;
+    stats.push({
+      agentCode: String(item.agentCode || 'unknown'),
+      provider,
+      latencyMs,
+      via: meta.via != null ? String(meta.via) : null,
+    });
+  }
+  return stats;
 }

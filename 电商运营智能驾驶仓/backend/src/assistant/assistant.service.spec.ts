@@ -35,6 +35,11 @@ describe('AssistantService', () => {
   const taskService = {
     createManualTask: jest.fn<(...args: unknown[]) => Promise<{ taskId: number }>>(),
   };
+  const agentMarketService = {
+    listEnabledExternalForChat: jest.fn<() => Promise<{ list: unknown[] }>>(),
+    resolveExternalAgentForChat: jest.fn<(...args: unknown[]) => Promise<unknown>>(),
+    recordUsage: jest.fn<(...args: unknown[]) => Promise<void>>(),
+  };
 
   const operatorUser: RequestUser = {
     id: 3,
@@ -47,12 +52,14 @@ describe('AssistantService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    agentMarketService.listEnabledExternalForChat.mockResolvedValue({ list: [] });
     service = new AssistantService(
       sessionRepository as unknown as Repository<AiSession>,
       messageRepository as unknown as Repository<AiMessage>,
       auditLogRepository as unknown as Repository<AuditLog>,
       agentWorkerClient as unknown as AgentWorkerClient,
       taskService as unknown as TaskService,
+      agentMarketService as unknown as import('../agent-market/agent-market.service').AgentMarketService,
     );
   });
 

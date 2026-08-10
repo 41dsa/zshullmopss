@@ -29,6 +29,16 @@ export class AgentCatalog {
   @Column({ name: 'sort_order', type: 'int', default: 100 })
   sortOrder!: number;
 
+  /** local | coze | dify；默认 local 保持既有行为 */
+  @Column({ type: 'varchar', length: 32, default: 'local' })
+  provider!: string;
+
+  @Column({ name: 'provider_config', type: 'jsonb', default: () => "'{}'" })
+  providerConfig!: Record<string, unknown>;
+
+  @Column({ name: 'credential_ref', type: 'varchar', length: 128, nullable: true })
+  credentialRef!: string | null;
+
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;
 

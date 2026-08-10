@@ -27,12 +27,23 @@ describe('AgentCollabService', () => {
   };
   const settingsService = {
     getAgentCollabPolicy: jest.fn<() => Promise<{ enabled: boolean; maxRounds: number }>>(),
+    getExternalWorkflowPolicy: jest.fn<
+      () => Promise<{
+        cozeEnabled: boolean;
+        difyEnabled: boolean;
+        onError: 'skip' | 'fallback_local' | 'fail_run';
+        difyApiBase: string;
+        difyApiKey: string;
+        cozeApiBase: string;
+        cozeApiKey: string;
+      }>
+    >(),
   };
   const agentWorkerClient = {
     invoke: jest.fn<(...args: unknown[]) => Promise<unknown>>(),
   };
   const agentMarketService = {
-    listEnabledForCollab: jest.fn<() => Promise<{ list: Array<{ agentCode: string; name: string; tools: string[]; keywords: string[] }> }>>(),
+    listEnabledForCollab: jest.fn<(...args: unknown[]) => Promise<{ list: Array<{ agentCode: string; name: string; tools: string[]; keywords: string[]; provider: string; providerConfig: Record<string, unknown>; credentialRef: string | null }> }>>(),
     recordUsage: jest.fn<(...args: unknown[]) => Promise<void>>(),
   };
 
@@ -52,6 +63,15 @@ describe('AgentCollabService', () => {
       enabled: true,
       maxRounds: 4,
     });
+    settingsService.getExternalWorkflowPolicy.mockResolvedValue({
+      cozeEnabled: false,
+      difyEnabled: false,
+      onError: 'skip',
+      difyApiBase: 'https://api.dify.ai/v1',
+      difyApiKey: '',
+      cozeApiBase: 'https://api.coze.cn',
+      cozeApiKey: '',
+    });
     agentMarketService.listEnabledForCollab.mockResolvedValue({
       list: [
         {
@@ -59,6 +79,9 @@ describe('AgentCollabService', () => {
           name: '销售分析 Agent',
           tools: ['get_sales'],
           keywords: ['销售'],
+          provider: 'local',
+          providerConfig: {},
+          credentialRef: null,
         },
       ],
     });

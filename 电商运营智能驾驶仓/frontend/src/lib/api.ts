@@ -267,6 +267,15 @@ export interface AiConfigFormValues {
   autoExecAllowConnectionIds: string
   agentCollabEnabled: string
   agentCollabMaxRounds: string
+  externalWorkflowCozeEnabled: string
+  externalWorkflowDifyEnabled: string
+  externalWorkflowOnError: string
+  externalWorkflowDifyApiBase: string
+  externalWorkflowDifyApiKey: string
+  hasExternalWorkflowDifyApiKey: boolean
+  externalWorkflowCozeApiBase: string
+  externalWorkflowCozeApiKey: string
+  hasExternalWorkflowCozeApiKey: boolean
 }
 
 function mapAiConfigListToForm(list: AiConfigListItem[]): AiConfigFormValues {
@@ -303,6 +312,26 @@ function mapAiConfigListToForm(list: AiConfigListItem[]): AiConfigFormValues {
       byKey['auto_exec.allow_connection_ids']?.configValueMasked || '*',
     agentCollabEnabled: byKey['agent_collab.enabled']?.configValueMasked || '1',
     agentCollabMaxRounds: byKey['agent_collab.max_rounds']?.configValueMasked || '4',
+    externalWorkflowCozeEnabled:
+      byKey['external_workflow.coze.enabled']?.configValueMasked || '0',
+    externalWorkflowDifyEnabled:
+      byKey['external_workflow.dify.enabled']?.configValueMasked || '0',
+    externalWorkflowOnError:
+      byKey['external_workflow.on_error']?.configValueMasked || 'skip',
+    externalWorkflowDifyApiBase:
+      byKey['external_workflow.dify.api_base']?.configValueMasked ||
+      'https://api.dify.ai/v1',
+    externalWorkflowDifyApiKey: '',
+    hasExternalWorkflowDifyApiKey: Boolean(
+      byKey['external_workflow.dify.api_key']?.hasValue,
+    ),
+    externalWorkflowCozeApiBase:
+      byKey['external_workflow.coze.api_base']?.configValueMasked ||
+      'https://api.coze.cn',
+    externalWorkflowCozeApiKey: '',
+    hasExternalWorkflowCozeApiKey: Boolean(
+      byKey['external_workflow.coze.api_key']?.hasValue,
+    ),
   }
 }
 
@@ -332,6 +361,15 @@ export async function fetchAiConfig(): Promise<AiConfigFormValues> {
       autoExecAllowConnectionIds: '*',
       agentCollabEnabled: '1',
       agentCollabMaxRounds: '4',
+      externalWorkflowCozeEnabled: '0',
+      externalWorkflowDifyEnabled: '0',
+      externalWorkflowOnError: 'skip',
+      externalWorkflowDifyApiBase: 'https://api.dify.ai/v1',
+      externalWorkflowDifyApiKey: '',
+      hasExternalWorkflowDifyApiKey: false,
+      externalWorkflowCozeApiBase: 'https://api.coze.cn',
+      externalWorkflowCozeApiKey: '',
+      hasExternalWorkflowCozeApiKey: false,
     }
   }
   const result = await request<{ list: AiConfigListItem[] }>('/api/v1/settings/ai-config')
@@ -360,6 +398,13 @@ export async function saveAiConfig(values: {
   autoExecAllowConnectionIds: string
   agentCollabEnabled: string
   agentCollabMaxRounds: string
+  externalWorkflowCozeEnabled: string
+  externalWorkflowDifyEnabled: string
+  externalWorkflowOnError: string
+  externalWorkflowDifyApiBase: string
+  externalWorkflowDifyApiKey?: string
+  externalWorkflowCozeApiBase: string
+  externalWorkflowCozeApiKey?: string
 }): Promise<{ success: true }> {
   if (USE_MOCK) {
     await delay(300)
@@ -422,6 +467,34 @@ export async function saveAiConfig(values: {
         {
           configKey: 'agent_collab.max_rounds',
           configValue: values.agentCollabMaxRounds,
+        },
+        {
+          configKey: 'external_workflow.coze.enabled',
+          configValue: values.externalWorkflowCozeEnabled,
+        },
+        {
+          configKey: 'external_workflow.dify.enabled',
+          configValue: values.externalWorkflowDifyEnabled,
+        },
+        {
+          configKey: 'external_workflow.on_error',
+          configValue: values.externalWorkflowOnError,
+        },
+        {
+          configKey: 'external_workflow.dify.api_base',
+          configValue: values.externalWorkflowDifyApiBase,
+        },
+        {
+          configKey: 'external_workflow.dify.api_key',
+          configValue: values.externalWorkflowDifyApiKey ?? '',
+        },
+        {
+          configKey: 'external_workflow.coze.api_base',
+          configValue: values.externalWorkflowCozeApiBase,
+        },
+        {
+          configKey: 'external_workflow.coze.api_key',
+          configValue: values.externalWorkflowCozeApiKey ?? '',
         },
       ],
     }),
@@ -1580,6 +1653,25 @@ export type AssistantSceneCode =
   | 'optimize_product'
   | 'analyze_competitor'
   | 'free_text'
+  | string
+
+export interface ExternalAssistantScene {
+  sceneCode: string
+  agentCode: string
+  label: string
+  provider: string
+  description: string | null
+}
+
+export async function fetchAssistantExternalScenes(): Promise<{
+  list: ExternalAssistantScene[]
+}> {
+  if (USE_MOCK) {
+    await delay(80)
+    return { list: [] }
+  }
+  return request('/api/v1/assistant/external-scenes')
+}
 
 export interface CreateAssistantSessionResult {
   sessionId: number
@@ -2708,6 +2800,11 @@ export interface AgentCatalogItem {
   enabled: boolean
   quotaDaily: number
   sortOrder: number
+  provider: 'local' | 'coze' | 'dify' | string
+  providerConfig: Record<string, unknown>
+  credentialRef: string | null
+  hasProviderApiKey: boolean
+  hasLocalProviderApiKey: boolean
   todayUsage: number
   remainingQuota: number | null
   updatedAt: string
@@ -2728,6 +2825,11 @@ export async function fetchAgentMarketCatalog(): Promise<{ list: AgentCatalogIte
           enabled: true,
           quotaDaily: 200,
           sortOrder: 10,
+          provider: 'local',
+          providerConfig: {},
+          credentialRef: null,
+          hasProviderApiKey: false,
+          hasLocalProviderApiKey: false,
           todayUsage: 0,
           remainingQuota: 200,
           updatedAt: new Date().toISOString(),
@@ -2742,6 +2844,11 @@ export async function fetchAgentMarketCatalog(): Promise<{ list: AgentCatalogIte
           enabled: true,
           quotaDaily: 200,
           sortOrder: 20,
+          provider: 'local',
+          providerConfig: {},
+          credentialRef: null,
+          hasProviderApiKey: false,
+          hasLocalProviderApiKey: false,
           todayUsage: 0,
           remainingQuota: 200,
           updatedAt: new Date().toISOString(),
@@ -2756,8 +2863,51 @@ export async function fetchAgentMarketCatalog(): Promise<{ list: AgentCatalogIte
           enabled: true,
           quotaDaily: 200,
           sortOrder: 30,
+          provider: 'local',
+          providerConfig: {},
+          credentialRef: null,
+          hasProviderApiKey: false,
+          hasLocalProviderApiKey: false,
           todayUsage: 0,
           remainingQuota: 200,
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          id: 4,
+          agentCode: 'dify_ops_assistant',
+          name: 'Dify 运营助手',
+          description: '外部 Dify Chat 应用',
+          tools: [],
+          keywords: ['dify'],
+          enabled: false,
+          quotaDaily: 100,
+          sortOrder: 200,
+          provider: 'dify',
+          providerConfig: { mode: 'chat' },
+          credentialRef: 'external_workflow.dify.api_key',
+          hasProviderApiKey: false,
+          hasLocalProviderApiKey: false,
+          todayUsage: 0,
+          remainingQuota: 100,
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          id: 5,
+          agentCode: 'coze_ops_assistant',
+          name: 'Coze 运营助手',
+          description: '外部 Coze/扣子 Bot',
+          tools: [],
+          keywords: ['coze', '扣子'],
+          enabled: false,
+          quotaDaily: 100,
+          sortOrder: 210,
+          provider: 'coze',
+          providerConfig: { botId: '' },
+          credentialRef: 'external_workflow.coze.api_key',
+          hasProviderApiKey: false,
+          hasLocalProviderApiKey: false,
+          todayUsage: 0,
+          remainingQuota: 100,
           updatedAt: new Date().toISOString(),
         },
       ],
@@ -2768,7 +2918,14 @@ export async function fetchAgentMarketCatalog(): Promise<{ list: AgentCatalogIte
 
 export async function updateAgentMarketCatalog(
   agentCode: string,
-  body: { enabled?: boolean; quotaDaily?: number; sortOrder?: number },
+  body: {
+    enabled?: boolean
+    quotaDaily?: number
+    sortOrder?: number
+    provider?: 'local' | 'coze' | 'dify'
+    providerConfig?: Record<string, unknown>
+    credentialRef?: string | null
+  },
 ): Promise<AgentCatalogItem> {
   if (USE_MOCK) {
     await delay(150)
@@ -2782,6 +2939,19 @@ export async function updateAgentMarketCatalog(
       enabled: body.enabled ?? true,
       quotaDaily: body.quotaDaily ?? 200,
       sortOrder: body.sortOrder ?? 100,
+      provider: body.provider ?? 'local',
+      providerConfig: body.providerConfig ?? {},
+      credentialRef: body.credentialRef ?? null,
+      hasProviderApiKey: Boolean(
+        body.providerConfig &&
+          typeof body.providerConfig.apiKey === 'string' &&
+          body.providerConfig.apiKey,
+      ),
+      hasLocalProviderApiKey: Boolean(
+        body.providerConfig &&
+          typeof body.providerConfig.apiKey === 'string' &&
+          body.providerConfig.apiKey,
+      ),
       todayUsage: 0,
       remainingQuota: body.quotaDaily ?? 200,
       updatedAt: new Date().toISOString(),
@@ -2791,6 +2961,51 @@ export async function updateAgentMarketCatalog(
     method: 'PATCH',
     body: JSON.stringify(body),
   })
+}
+
+export interface ProviderProbeResult {
+  ok: boolean
+  provider: string
+  agentCode: string
+  latencyMs: number | null
+  message: string
+  mocked: boolean
+  providerEnabled: boolean
+  target: {
+    mode: string | null
+    botId: string | null
+    runPath: string | null
+    summary: string
+  }
+}
+
+export async function probeAgentMarketProvider(
+  agentCode: string,
+  options?: { forceMock?: boolean },
+): Promise<ProviderProbeResult> {
+  if (USE_MOCK) {
+    await delay(120)
+    return {
+      ok: true,
+      provider: 'dify',
+      agentCode,
+      latencyMs: 8,
+      message: '[mock] probe ok',
+      mocked: true,
+      providerEnabled: true,
+      target: {
+        mode: 'chat',
+        botId: null,
+        runPath: null,
+        summary: 'mode=chat · 目标=App API Key 所绑定的 Chat 应用',
+      },
+    }
+  }
+  const query = options?.forceMock ? '?forceMock=1' : ''
+  return request(
+    `/api/v1/agent-market/agents/${encodeURIComponent(agentCode)}/probe${query}`,
+    { method: 'POST', body: '{}' },
+  )
 }
 
 async function request<T>(path: string, options: RequestInit & { auth?: boolean } = {}): Promise<T> {

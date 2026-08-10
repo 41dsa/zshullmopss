@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { AllowInternal } from '../common/auth/allow-internal.decorator';
 import { CurrentUser } from '../common/auth/current-user.decorator';
 import { Roles } from '../common/auth/roles.decorator';
@@ -32,5 +32,20 @@ export class AgentMarketController {
     @CurrentUser() user: RequestUser,
   ) {
     return this.agentMarketService.updateAgent(agentCode, body, user);
+  }
+
+  /** T4-01 波次 D：探测外部 Provider 连通（forceMock=1 时零出站） */
+  @Post('agents/:agentCode/probe')
+  @Roles('admin')
+  probeAgent(
+    @Param('agentCode') agentCode: string,
+    @Query('forceMock') forceMock: string | undefined,
+    @CurrentUser() user: RequestUser,
+  ) {
+    const mock =
+      forceMock === '1' ||
+      forceMock === 'true' ||
+      forceMock === 'yes';
+    return this.agentMarketService.probeAgent(agentCode, user, mock);
   }
 }

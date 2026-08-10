@@ -7,12 +7,14 @@ import {
   createAssistantSession,
   createTaskFromAssistantMessage,
   fetchAgentCollabPolicy,
+  fetchAssistantExternalScenes,
   fetchAssistantMessages,
   postAssistantMessage,
   type AgentCollabRunView,
   type AiMessageView,
   type AssistantSceneCode,
   type AssistantStructuredResult,
+  type ExternalAssistantScene,
 } from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
 
@@ -69,6 +71,16 @@ function toUiMessage(row: AiMessageView): UiMessage {
   }
 }
 
+function providerChipClass(provider: string): string {
+  if (provider === 'dify') {
+    return 'border-[#a7f3d0] bg-[#ecfdf5] text-[#047857]'
+  }
+  if (provider === 'coze') {
+    return 'border-[#fde68a] bg-[#fffbeb] text-[#b45309]'
+  }
+  return 'border-[#e5e7eb] bg-white text-[#374151]'
+}
+
 export default function AIAssistant() {
   const navigate = useNavigate()
   const { hasRole } = useAuth()
@@ -77,13 +89,15 @@ export default function AIAssistant() {
     {
       id: 'welcome',
       role: 'system',
-      content: '选择场景快捷入口，或直接输入问题；回答将基于经营数据并写入会话历史。',
+      content:
+        '选择场景快捷入口，或直接输入问题；外部平台（Dify/Coze）上架后会出现在入口，点选后直接对话。',
     },
   ])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [sessionId, setSessionId] = useState<number | null>(null)
   const [activeScene, setActiveScene] = useState<AssistantSceneCode | null>(null)
+  const [externalScenes, setExternalScenes] = useState<ExternalAssistantScene[]>([])
   const [collabEnabled, setCollabEnabled] = useState(true)
   const [collabLoading, setCollabLoading] = useState(false)
   const [collabRun, setCollabRun] = useState<AgentCollabRunView | null>(null)
@@ -151,6 +165,13 @@ export default function AIAssistant() {
       })
       .catch(() => {
         if (!cancelled) setCollabEnabled(false)
+      })
+    void fetchAssistantExternalScenes()
+      .then((res) => {
+        if (!cancelled) setExternalScenes(res.list)
+      })
+      .catch(() => {
+        if (!cancelled) setExternalScenes([])
       })
     return () => {
       cancelled = true
@@ -265,6 +286,7 @@ export default function AIAssistant() {
   const startScene = async (entry: (typeof SCENE_ENTRIES)[number]) => {
     setLoading(true)
     setError('')
+    setCollabRun(null)
     try {
       const created = await createAssistantSession({
         sceneCode: entry.sceneCode,
@@ -282,6 +304,32 @@ export default function AIAssistant() {
       await askInSession(created.sessionId, entry.question)
     } catch (err) {
       setError(err instanceof Error ? err.message : '创建会话失败')
+      setLoading(false)
+    }
+  }
+
+  /** 外部平台：点入口即开会话，不自动发首问，用户直接输入后发送 */
+  const startExternalScene = async (entry: ExternalAssistantScene) => {
+    setLoading(true)
+    setError('')
+    setCollabRun(null)
+    try {
+      const created = await createAssistantSession({
+        sceneCode: entry.sceneCode,
+        question: entry.label,
+      })
+      setSessionId(created.sessionId)
+      setActiveScene(created.sceneCode)
+      setMessages([
+        {
+          id: 'boot',
+          role: 'system',
+          content: `已连接「${entry.label}」（${entry.provider.toUpperCase()}）· 会话 ${created.sessionId}。直接输入问题发送即可，无需多 Agent 协作。`,
+        },
+      ])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '连接外部助手失败')
+    } finally {
       setLoading(false)
     }
   }
@@ -330,8 +378,10 @@ export default function AIAssistant() {
     await askInSession(sid, content)
   }
 
+  const externalActive = externalScenes.find((item) => item.sceneCode === activeScene)
   const sceneLabel =
     SCENE_ENTRIES.find((item) => item.sceneCode === activeScene)?.label ??
+    externalActive?.label ??
     (activeScene === 'free_text' ? '自由提问' : activeScene)
 
   return (
@@ -388,6 +438,25 @@ export default function AIAssistant() {
               </button>
             )
           })}
+          {externalScenes.map((entry) => {
+            const isActive = activeScene === entry.sceneCode
+            return (
+              <button
+                key={entry.sceneCode}
+                type="button"
+                disabled={loading || collabLoading}
+                onClick={() => void startExternalScene(entry)}
+                title={`${entry.provider.toUpperCase()} 直聊 · 不走多 Agent`}
+                className={`text-[12px] px-3 py-1.5 rounded-md border transition-colors disabled:opacity-50 ${
+                  isActive
+                    ? `${providerChipClass(entry.provider)} font-medium ring-1 ring-offset-1 ring-current/20`
+                    : providerChipClass(entry.provider)
+                }`}
+              >
+                {entry.label}
+              </button>
+            )
+          })}
           <button
             type="button"
             disabled={!collabEnabled || loading || collabLoading}
@@ -395,7 +464,7 @@ export default function AIAssistant() {
             className="text-[12px] px-3 py-1.5 rounded-md border border-[#c7d2fe] bg-[#eef2ff] text-[#3730a3] font-medium disabled:opacity-50 hover:bg-[#e0e7ff]"
             title={
               collabEnabled
-                ? '动态规划多专家协作并消解冲突（T3-05）'
+                ? '本地专家多 Agent 协作（不含 Dify/Coze）'
                 : '多 Agent 协作已在设置中关闭'
             }
           >

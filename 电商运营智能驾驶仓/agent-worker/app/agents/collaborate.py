@@ -11,6 +11,14 @@ from typing import Any
 from app.config import Settings
 from app.llm.client import LlmClient
 from app.orchestrator import Orchestrator
+from app.providers import (
+    ExternalProviderDisabledError,
+    SpecialistInvokeRequest,
+    get_external_provider,
+    is_provider_enabled,
+    merge_provider_credentials,
+    on_error_strategy,
+)
 from app.tools import nest_client
 from app.tools.registry import assert_tool_allowed
 
@@ -57,6 +65,9 @@ def build_registry_from_market(
             "label": str(item.get("name") or SPECIALIST_REGISTRY.get(code, {}).get("label") or code),
             "tools": list(tools),
             "keywords": tuple(keywords),
+            "provider": str(item.get("provider") or "local").strip().lower() or "local",
+            "providerConfig": item.get("providerConfig") or item.get("provider_config") or {},
+            "credentialRef": item.get("credentialRef") or item.get("credential_ref"),
         }
     return registry
 
@@ -79,11 +90,26 @@ async def run_collaboration(
 
     allowed_raw = payload.get("allowedAgents") or payload.get("allowed_agents")
     allowed_agents = allowed_raw if isinstance(allowed_raw, list) else None
+    external_policy_raw = payload.get("externalWorkflow") or payload.get("external_workflow")
+    external_policy = external_policy_raw if isinstance(external_policy_raw, dict) else {}
     registry = (
         build_registry_from_market(allowed_agents)
         if allowed_agents is not None
-        else SPECIALIST_REGISTRY
+        else {
+            code: {**meta, "provider": "local"}
+            for code, meta in SPECIALIST_REGISTRY.items()
+        }
     )
+    # 波次 E：协作仅本地专家；外部走场景入口直聊
+    for code, meta in list(registry.items()):
+        if "provider" not in meta:
+            meta["provider"] = "local"
+        provider = str(meta.get("provider") or "local").strip().lower() or "local"
+        if provider != "local":
+            del registry[code]
+            continue
+        if not is_provider_enabled(provider, external_policy):
+            del registry[code]
     if allowed_agents is not None and not registry:
         return {
             "status": "error",
@@ -134,13 +160,48 @@ async def run_collaboration(
         spec = registry.get(code)
         if not spec:
             continue
+        provider = str(spec.get("provider") or "local").strip().lower() or "local"
+        label = str(spec["label"])
+
+        if provider != "local":
+            output = await _run_external_or_fallback(
+                settings=settings,
+                llm=llm,
+                question=question,
+                code=code,
+                spec=spec,
+                provider=provider,
+                product_id_int=product_id_int,
+                external_policy=external_policy,
+                registry=registry,
+            )
+            if output is None:
+                continue
+            agent_outputs.append(output)
+            messages.append(
+                {
+                    "roundNo": round_no,
+                    "agentCode": code,
+                    "role": "agent",
+                    "content": str(output.get("content") or ""),
+                    "payload": {
+                        "priorityAction": output.get("priorityAction"),
+                        "suggestions": output.get("suggestions"),
+                        "evidence": output.get("evidence"),
+                        "provider": provider,
+                        "providerMeta": output.get("providerMeta"),
+                    },
+                }
+            )
+            continue
+
         tools = list(spec["tools"])
         for name in tools:
             assert_tool_allowed(name)
 
         tool_results = await _execute_tools(settings, tools, product_id_int)
         output = await _specialist_reply(
-            llm, code, str(spec["label"]), question, tool_results
+            llm, code, label, question, tool_results
         )
         agent_outputs.append(output)
         messages.append(
@@ -154,6 +215,7 @@ async def run_collaboration(
                     "suggestions": output.get("suggestions"),
                     "evidence": output.get("evidence"),
                     "toolResults": _compact_tools(tool_results),
+                    "provider": "local",
                 },
             }
         )
@@ -191,6 +253,98 @@ async def run_collaboration(
         "structureStatus": "ok" if structured.get("evidence") else "degraded",
         "message": "multi-agent collaboration completed",
     }
+
+
+async def _run_external_or_fallback(
+    *,
+    settings: Settings,
+    llm: LlmClient,
+    question: str,
+    code: str,
+    spec: dict[str, Any],
+    provider: str,
+    product_id_int: int | None,
+    external_policy: dict[str, Any],
+    registry: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """波次 A：stub 零出站；按 on_error 跳过 / 回退本地 / 失败。"""
+    strategy = on_error_strategy(external_policy)
+    adapter = get_external_provider(provider)
+    if adapter is None:
+        return None
+    if not is_provider_enabled(provider, external_policy):
+        if strategy == "fail_run":
+            raise ExternalProviderDisabledError(f"provider {provider} disabled")
+        if strategy == "fallback_local":
+            return await _fallback_local_specialist(
+                settings, llm, question, code, product_id_int, registry
+            )
+        return None
+
+    try:
+        merged_cfg = merge_provider_credentials(
+            provider, dict(spec.get("providerConfig") or {}), external_policy
+        )
+        result = await adapter.invoke(
+            SpecialistInvokeRequest(
+                agent_code=code,
+                label=str(spec.get("label") or code),
+                question=question,
+                provider=provider,
+                provider_config=merged_cfg,
+                credential_ref=(
+                    str(spec["credentialRef"])
+                    if spec.get("credentialRef") is not None
+                    else None
+                ),
+                product_id=product_id_int,
+            )
+        )
+        return {
+            "agentCode": code,
+            "content": result.content,
+            "priorityAction": result.priority_action,
+            "suggestions": result.suggestions,
+            "evidence": result.evidence,
+            "providerMeta": {
+                **(result.provider_meta or {}),
+                "provider": provider,
+            },
+        }
+    except ExternalProviderDisabledError:
+        if strategy == "fail_run":
+            raise
+        if strategy == "fallback_local":
+            return await _fallback_local_specialist(
+                settings, llm, question, code, product_id_int, registry
+            )
+        return None
+
+
+async def _fallback_local_specialist(
+    settings: Settings,
+    llm: LlmClient,
+    question: str,
+    code: str,
+    product_id_int: int | None,
+    registry: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    local = SPECIALIST_REGISTRY.get(code) or registry.get(code)
+    if not local:
+        # 回退到销售分析作为通用本地兜底
+        local = SPECIALIST_REGISTRY.get("sales_analyst")
+        code = "sales_analyst"
+    if not local:
+        return None
+    tools = list(local.get("tools") or [])
+    for name in tools:
+        assert_tool_allowed(name)
+    tool_results = await _execute_tools(settings, tools, product_id_int)
+    output = await _specialist_reply(
+        llm, code, str(local.get("label") or code), question, tool_results
+    )
+    output["providerMeta"] = {"provider": "local", "via": "fallback_local"}
+    return output
 
 
 async def _specialist_reply(

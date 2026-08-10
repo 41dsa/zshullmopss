@@ -11,6 +11,7 @@ import {
   saveAiConfig,
   savePlatformConnection,
   triggerPlatformSync,
+  probeAgentMarketProvider,
   updateAgentMarketCatalog,
   updateUserRoles,
   type AgentCatalogItem,
@@ -184,6 +185,19 @@ export default function Settings() {
   const [autoExecAllowConnectionIds, setAutoExecAllowConnectionIds] = useState('*')
   const [agentCollabEnabled, setAgentCollabEnabled] = useState('1')
   const [agentCollabMaxRounds, setAgentCollabMaxRounds] = useState('4')
+  const [externalWorkflowCozeEnabled, setExternalWorkflowCozeEnabled] = useState('0')
+  const [externalWorkflowDifyEnabled, setExternalWorkflowDifyEnabled] = useState('0')
+  const [externalWorkflowOnError, setExternalWorkflowOnError] = useState('skip')
+  const [externalWorkflowDifyApiBase, setExternalWorkflowDifyApiBase] = useState(
+    'https://api.dify.ai/v1',
+  )
+  const [externalWorkflowDifyApiKey, setExternalWorkflowDifyApiKey] = useState('')
+  const [hasExternalWorkflowDifyApiKey, setHasExternalWorkflowDifyApiKey] = useState(false)
+  const [externalWorkflowCozeApiBase, setExternalWorkflowCozeApiBase] = useState(
+    'https://api.coze.cn',
+  )
+  const [externalWorkflowCozeApiKey, setExternalWorkflowCozeApiKey] = useState('')
+  const [hasExternalWorkflowCozeApiKey, setHasExternalWorkflowCozeApiKey] = useState(false)
   const [aiLoading, setAiLoading] = useState(false)
   const [aiError, setAiError] = useState('')
   const [savingAi, setSavingAi] = useState(false)
@@ -192,7 +206,12 @@ export default function Settings() {
   const [agentsLoading, setAgentsLoading] = useState(false)
   const [agentsError, setAgentsError] = useState('')
   const [savingAgentCode, setSavingAgentCode] = useState<string | null>(null)
+  const [probingAgentCode, setProbingAgentCode] = useState<string | null>(null)
+  const [probeTips, setProbeTips] = useState<Record<string, string>>({})
   const [quotaDrafts, setQuotaDrafts] = useState<Record<string, string>>({})
+  const [botIdDrafts, setBotIdDrafts] = useState<Record<string, string>>({})
+  const [difyModeDrafts, setDifyModeDrafts] = useState<Record<string, string>>({})
+  const [difyApiKeyDrafts, setDifyApiKeyDrafts] = useState<Record<string, string>>({})
   const [members, setMembers] = useState<MemberUser[]>([])
   const [membersTotal, setMembersTotal] = useState(0)
   const [membersKeyword, setMembersKeyword] = useState('')
@@ -339,6 +358,15 @@ export default function Settings() {
         setAutoExecAllowConnectionIds(result.autoExecAllowConnectionIds)
         setAgentCollabEnabled(result.agentCollabEnabled)
         setAgentCollabMaxRounds(result.agentCollabMaxRounds)
+        setExternalWorkflowCozeEnabled(result.externalWorkflowCozeEnabled)
+        setExternalWorkflowDifyEnabled(result.externalWorkflowDifyEnabled)
+        setExternalWorkflowOnError(result.externalWorkflowOnError)
+        setExternalWorkflowDifyApiBase(result.externalWorkflowDifyApiBase)
+        setExternalWorkflowDifyApiKey('')
+        setHasExternalWorkflowDifyApiKey(result.hasExternalWorkflowDifyApiKey)
+        setExternalWorkflowCozeApiBase(result.externalWorkflowCozeApiBase)
+        setExternalWorkflowCozeApiKey('')
+        setHasExternalWorkflowCozeApiKey(result.hasExternalWorkflowCozeApiKey)
       } catch (error) {
         if (!cancelled) setAiError(error instanceof Error ? error.message : '加载 AI 配置失败')
       } finally {
@@ -362,10 +390,26 @@ export default function Settings() {
         if (cancelled) return
         setAgentCatalog(result.list)
         const drafts: Record<string, string> = {}
+        const botDrafts: Record<string, string> = {}
+        const difyModes: Record<string, string> = {}
+        const difyKeys: Record<string, string> = {}
         for (const item of result.list) {
           drafts[item.agentCode] = String(item.quotaDaily)
+          if (item.provider === 'coze') {
+            const botId = item.providerConfig?.botId ?? item.providerConfig?.bot_id
+            botDrafts[item.agentCode] = typeof botId === 'string' ? botId : ''
+          }
+          if (item.provider === 'dify') {
+            const mode = item.providerConfig?.mode
+            difyModes[item.agentCode] =
+              typeof mode === 'string' && mode.trim() ? mode.trim() : 'chat'
+            difyKeys[item.agentCode] = ''
+          }
         }
         setQuotaDrafts(drafts)
+        setBotIdDrafts(botDrafts)
+        setDifyModeDrafts(difyModes)
+        setDifyApiKeyDrafts(difyKeys)
       } catch (error) {
         if (!cancelled) {
           setAgentsError(error instanceof Error ? error.message : '加载 Agent 市场失败')
@@ -483,12 +527,27 @@ export default function Settings() {
         autoExecAllowConnectionIds: autoExecAllowConnectionIds.trim() || '*',
         agentCollabEnabled,
         agentCollabMaxRounds: agentCollabMaxRounds.trim() || '4',
+        externalWorkflowCozeEnabled,
+        externalWorkflowDifyEnabled,
+        externalWorkflowOnError,
+        externalWorkflowDifyApiBase: externalWorkflowDifyApiBase.trim() || 'https://api.dify.ai/v1',
+        externalWorkflowDifyApiKey,
+        externalWorkflowCozeApiBase: externalWorkflowCozeApiBase.trim() || 'https://api.coze.cn',
+        externalWorkflowCozeApiKey,
       })
       if (aiApiKey.trim()) {
         setAiHasApiKey(true)
         setAiApiKey('')
       }
-      setSavedTip('AI / 写入 / 自动执行 / 协作配置已保存；Worker 约 30 秒内拉取 LLM 配置')
+      if (externalWorkflowDifyApiKey.trim()) {
+        setHasExternalWorkflowDifyApiKey(true)
+        setExternalWorkflowDifyApiKey('')
+      }
+      if (externalWorkflowCozeApiKey.trim()) {
+        setHasExternalWorkflowCozeApiKey(true)
+        setExternalWorkflowCozeApiKey('')
+      }
+      setSavedTip('AI / 写入 / 协作 / 外部工作流已保存；Worker 约 30 秒内拉取 LLM 配置')
     } catch (error) {
       setAiError(error instanceof Error ? error.message : '保存 AI 配置失败')
     } finally {
@@ -498,7 +557,11 @@ export default function Settings() {
 
   const applyAgentCatalogUpdate = async (
     agentCode: string,
-    body: { enabled?: boolean; quotaDaily?: number },
+    body: {
+      enabled?: boolean
+      quotaDaily?: number
+      providerConfig?: Record<string, unknown>
+    },
   ) => {
     setSavingAgentCode(agentCode)
     setAgentsError('')
@@ -512,11 +575,46 @@ export default function Settings() {
         ...current,
         [agentCode]: String(updated.quotaDaily),
       }))
+      if (updated.provider === 'coze') {
+        const botId = updated.providerConfig?.botId ?? updated.providerConfig?.bot_id
+        setBotIdDrafts((current) => ({
+          ...current,
+          [agentCode]: typeof botId === 'string' ? botId : '',
+        }))
+      }
+      if (updated.provider === 'dify') {
+        const mode = updated.providerConfig?.mode
+        setDifyModeDrafts((current) => ({
+          ...current,
+          [agentCode]:
+            typeof mode === 'string' && mode.trim() ? mode.trim() : 'chat',
+        }))
+        setDifyApiKeyDrafts((current) => ({ ...current, [agentCode]: '' }))
+      }
       setSavedTip(`已更新 ${updated.name}（${updated.enabled ? '已上架' : '已下架'}）`)
     } catch (error) {
       setAgentsError(error instanceof Error ? error.message : '更新 Agent 失败')
     } finally {
       setSavingAgentCode(null)
+    }
+  }
+
+  const runProviderProbe = async (agentCode: string, forceMock = false) => {
+    setProbingAgentCode(agentCode)
+    setAgentsError('')
+    setSavedTip('')
+    try {
+      const result = await probeAgentMarketProvider(agentCode, { forceMock })
+      const targetPart = result.target?.summary ? ` · ${result.target.summary}` : ''
+      const tip = result.ok
+        ? `连通成功${result.mocked ? '（Mock）' : ''} · ${result.latencyMs ?? '—'}ms${targetPart}`
+        : `连通失败：${result.message}${targetPart}`
+      setProbeTips((current) => ({ ...current, [agentCode]: tip }))
+      setSavedTip(`${agentCode}: ${tip}`)
+    } catch (error) {
+      setAgentsError(error instanceof Error ? error.message : '探测失败')
+    } finally {
+      setProbingAgentCode(null)
     }
   }
 
@@ -1280,6 +1378,131 @@ export default function Settings() {
                 </div>
               </div>
 
+              <div className="border-t border-[#e5e7eb] pt-4 space-y-3">
+                <div>
+                  <h3 className="text-[13px] font-semibold text-[#0f1117]">
+                    外部工作流（T4-01 · 波次 C · Coze / Dify）
+                  </h3>
+                  <p className="text-[11px] text-[#9ca3af] mt-0.5">
+                    此处配置平台凭证与总开关。Dify 用 App Key 选应用，入参按约定自动注入；专家级 Key
+                    可在 Agent 市场覆盖。总开关关闭时协作仅用本地专家。
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">
+                      Dify 开关
+                    </label>
+                    <select
+                      value={externalWorkflowDifyEnabled}
+                      onChange={(event) => setExternalWorkflowDifyEnabled(event.target.value)}
+                      className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                    >
+                      <option value="0">关闭（默认）</option>
+                      <option value="1">开启</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">
+                      Coze 开关
+                    </label>
+                    <select
+                      value={externalWorkflowCozeEnabled}
+                      onChange={(event) => setExternalWorkflowCozeEnabled(event.target.value)}
+                      className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                    >
+                      <option value="0">关闭（默认）</option>
+                      <option value="1">开启</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">
+                      外部失败策略
+                    </label>
+                    <select
+                      value={externalWorkflowOnError}
+                      onChange={(event) => setExternalWorkflowOnError(event.target.value)}
+                      className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                    >
+                      <option value="skip">跳过该专家（默认）</option>
+                      <option value="fallback_local">回退本地专家</option>
+                      <option value="fail_run">整次协作失败</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">
+                      Dify API Base
+                    </label>
+                    <input
+                      type="text"
+                      value={externalWorkflowDifyApiBase}
+                      onChange={(event) => setExternalWorkflowDifyApiBase(event.target.value)}
+                      placeholder="https://api.dify.ai/v1（自托管请填 https://你的域名/v1）"
+                      className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">
+                      Dify API Key
+                      {hasExternalWorkflowDifyApiKey ? (
+                        <span className="ml-1.5 text-[#059669]">（已配置）</span>
+                      ) : (
+                        <span className="ml-1.5 text-[#9ca3af]">（未配置）</span>
+                      )}
+                    </label>
+                    <input
+                      type="password"
+                      value={externalWorkflowDifyApiKey}
+                      onChange={(event) => setExternalWorkflowDifyApiKey(event.target.value)}
+                      placeholder={
+                        hasExternalWorkflowDifyApiKey ? '留空则保留原密钥' : '粘贴 Dify App API Key'
+                      }
+                      autoComplete="new-password"
+                      className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">
+                      Coze API Base
+                    </label>
+                    <input
+                      type="text"
+                      value={externalWorkflowCozeApiBase}
+                      onChange={(event) => setExternalWorkflowCozeApiBase(event.target.value)}
+                      placeholder="https://api.coze.cn"
+                      className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                    />
+                    <p className="text-[10px] text-[#9ca3af] mt-1">
+                      国内扣子用 api.coze.cn；国际 Coze 用 api.coze.com
+                    </p>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">
+                      Coze PAT
+                      {hasExternalWorkflowCozeApiKey ? (
+                        <span className="ml-1.5 text-[#059669]">（已配置）</span>
+                      ) : (
+                        <span className="ml-1.5 text-[#9ca3af]">（未配置）</span>
+                      )}
+                    </label>
+                    <input
+                      type="password"
+                      value={externalWorkflowCozeApiKey}
+                      onChange={(event) => setExternalWorkflowCozeApiKey(event.target.value)}
+                      placeholder={
+                        hasExternalWorkflowCozeApiKey
+                          ? '留空则保留原令牌'
+                          : '粘贴 Coze 个人访问令牌'
+                      }
+                      autoComplete="new-password"
+                      className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                    />
+                  </div>
+                </div>
+              </div>
+
               <button
                 type="button"
                 disabled={savingAi}
@@ -1308,8 +1531,8 @@ export default function Settings() {
             <div className="px-5 pt-5 pb-4 border-b border-[#e5e7eb]">
               <h2 className="text-[14px] font-semibold text-[#0f1117]">Agent 市场</h2>
               <p className="text-[11px] text-[#9ca3af] mt-0.5">
-                上下架协作专家并配置日调用配额。多 Agent 协作仅选用已启用且未超配额的专家；不含平台写
-                Tool。深链 /settings?tab=agents
+                上下架与配额。Dify：选模式 +（可选）专家 App Key 即连应用，入参按约定自动注入，无需手写
+                JSON。Coze 仍需 Bot ID。深链 /settings?tab=agents
               </p>
             </div>
             {agentsLoading ? (
@@ -1321,6 +1544,34 @@ export default function Settings() {
                 {agentCatalog.map((item) => {
                   const quotaDraft = quotaDrafts[item.agentCode] ?? String(item.quotaDaily)
                   const quotaChanged = Number(quotaDraft) !== item.quotaDaily
+                  const botIdDraft = botIdDrafts[item.agentCode] ?? ''
+                  const currentBotId =
+                    typeof item.providerConfig?.botId === 'string'
+                      ? item.providerConfig.botId
+                      : typeof item.providerConfig?.bot_id === 'string'
+                        ? item.providerConfig.bot_id
+                        : ''
+                  const botIdChanged = item.provider === 'coze' && botIdDraft !== currentBotId
+                  const difyModeDraft = difyModeDrafts[item.agentCode] ?? 'chat'
+                  const currentDifyMode =
+                    typeof item.providerConfig?.mode === 'string' &&
+                    item.providerConfig.mode.trim()
+                      ? item.providerConfig.mode.trim()
+                      : 'chat'
+                  const difyApiKeyDraft = difyApiKeyDrafts[item.agentCode] ?? ''
+                  const difyConfigChanged =
+                    item.provider === 'dify' &&
+                    (difyModeDraft !== currentDifyMode || difyApiKeyDraft.trim() !== '')
+                  const targetHint =
+                    item.provider === 'coze'
+                      ? currentBotId
+                        ? `目标 Bot：${currentBotId}`
+                        : '目标 Bot：未配置 botId'
+                      : item.provider === 'dify'
+                        ? currentDifyMode === 'workflow'
+                          ? 'Workflow：场景直聊走 /workflows/run · 探测仅校验 Key（不跑全量）'
+                          : 'Chat：场景直聊走 /chat-messages · 探测仅校验 Key'
+                        : ''
                   return (
                     <div key={item.agentCode} className="px-5 py-4 space-y-3">
                       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1336,6 +1587,9 @@ export default function Settings() {
                             >
                               {item.enabled ? '已上架' : '已下架'}
                             </span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#eff6ff] text-[#2563eb]">
+                              {item.provider || 'local'}
+                            </span>
                           </div>
                           <p className="text-[11px] text-[#9ca3af] mt-0.5">
                             {item.agentCode}
@@ -1343,7 +1597,23 @@ export default function Settings() {
                           </p>
                           <p className="text-[11px] text-[#6b7280] mt-1">
                             Tools：{item.tools.join(', ') || '—'}
+                            {item.provider && item.provider !== 'local'
+                              ? ` · 外部 Provider 需 AI 配置总开关开启后才会出现在助手场景入口`
+                              : ''}
+                            {item.provider === 'dify'
+                              ? item.hasProviderApiKey
+                                ? ' · API Key 已就绪'
+                                : ' · 缺少 API Key（全局或专家配置）'
+                              : ''}
+                            {item.provider === 'coze'
+                              ? item.hasProviderApiKey
+                                ? ' · PAT 已就绪'
+                                : ' · 缺少 PAT（全局或专家配置）'
+                              : ''}
                           </p>
+                          {targetHint ? (
+                            <p className="text-[11px] text-[#2563eb] mt-1">{targetHint}</p>
+                          ) : null}
                         </div>
                         <button
                           type="button"
@@ -1395,11 +1665,147 @@ export default function Settings() {
                         >
                           保存配额
                         </button>
+                        {item.provider === 'coze' ? (
+                          <>
+                            <div>
+                              <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">
+                                Coze Bot ID
+                              </label>
+                              <input
+                                type="text"
+                                value={botIdDraft}
+                                onChange={(event) =>
+                                  setBotIdDrafts((current) => ({
+                                    ...current,
+                                    [item.agentCode]: event.target.value,
+                                  }))
+                                }
+                                placeholder="扣子 Bot ID"
+                                className="w-56 text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              disabled={savingAgentCode === item.agentCode || !botIdChanged}
+                              onClick={() =>
+                                void applyAgentCatalogUpdate(item.agentCode, {
+                                  providerConfig: { botId: botIdDraft.trim() },
+                                })
+                              }
+                              className="px-3 py-2 text-[12px] font-medium border border-[#e5e7eb] rounded-lg hover:bg-[#f8f9fa] disabled:opacity-50"
+                            >
+                              保存 Bot ID
+                            </button>
+                          </>
+                        ) : null}
+                        {item.provider === 'dify' ? (
+                          <>
+                            <div>
+                              <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">
+                                Dify 模式
+                              </label>
+                              <select
+                                value={difyModeDraft}
+                                onChange={(event) =>
+                                  setDifyModeDrafts((current) => ({
+                                    ...current,
+                                    [item.agentCode]: event.target.value,
+                                  }))
+                                }
+                                className="w-40 text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                              >
+                                <option value="chat">Chat（推荐）</option>
+                                <option value="workflow">Workflow</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">
+                                专家 App Key
+                                {item.hasLocalProviderApiKey ? (
+                                  <span className="ml-1.5 text-[#059669]">（已配置）</span>
+                                ) : (
+                                  <span className="ml-1.5 text-[#9ca3af]">（空则用全局）</span>
+                                )}
+                              </label>
+                              <input
+                                type="password"
+                                value={difyApiKeyDraft}
+                                onChange={(event) =>
+                                  setDifyApiKeyDrafts((current) => ({
+                                    ...current,
+                                    [item.agentCode]: event.target.value,
+                                  }))
+                                }
+                                placeholder={
+                                  item.hasLocalProviderApiKey
+                                    ? '留空保持；填写则覆盖'
+                                    : '可选：覆盖全局 Key，绑定该应用'
+                                }
+                                className="w-56 text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              disabled={savingAgentCode === item.agentCode || !difyConfigChanged}
+                              onClick={() => {
+                                const nextConfig: Record<string, unknown> = {
+                                  mode: difyModeDraft,
+                                }
+                                if (difyApiKeyDraft.trim()) {
+                                  nextConfig.apiKey = difyApiKeyDraft.trim()
+                                }
+                                void applyAgentCatalogUpdate(item.agentCode, {
+                                  providerConfig: nextConfig,
+                                })
+                              }}
+                              className="px-3 py-2 text-[12px] font-medium border border-[#e5e7eb] rounded-lg hover:bg-[#f8f9fa] disabled:opacity-50"
+                            >
+                              保存 Dify
+                            </button>
+                            {item.hasLocalProviderApiKey ? (
+                              <button
+                                type="button"
+                                disabled={savingAgentCode === item.agentCode}
+                                onClick={() =>
+                                  void applyAgentCatalogUpdate(item.agentCode, {
+                                    providerConfig: { mode: difyModeDraft, apiKey: '' },
+                                  })
+                                }
+                                className="px-3 py-2 text-[12px] font-medium border border-[#e5e7eb] rounded-lg hover:bg-[#f8f9fa] disabled:opacity-50"
+                                title="清除专家级 Key，回退 AI 配置全局 Key"
+                              >
+                                清除专家 Key
+                              </button>
+                            ) : null}
+                          </>
+                        ) : null}
+                        {item.provider && item.provider !== 'local' ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={probingAgentCode === item.agentCode}
+                              onClick={() => void runProviderProbe(item.agentCode, false)}
+                              className="px-3 py-2 text-[12px] font-medium border border-[#2563eb] text-[#2563eb] rounded-lg hover:bg-[#eff6ff] disabled:opacity-50"
+                            >
+                              {probingAgentCode === item.agentCode ? '探测中…' : '探测连通'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={probingAgentCode === item.agentCode}
+                              onClick={() => void runProviderProbe(item.agentCode, true)}
+                              className="px-3 py-2 text-[12px] font-medium border border-[#e5e7eb] rounded-lg hover:bg-[#f8f9fa] disabled:opacity-50"
+                              title="不调用外部 API，仅验证本系统探测链路"
+                            >
+                              Mock 探测
+                            </button>
+                          </>
+                        ) : null}
                         <div className="text-[11px] text-[#6b7280] pb-2">
                           今日已用 {item.todayUsage}
                           {item.remainingQuota == null
                             ? ' · 不限'
                             : ` · 剩余 ${item.remainingQuota}`}
+                          {probeTips[item.agentCode] ? ` · ${probeTips[item.agentCode]}` : ''}
                         </div>
                       </div>
                     </div>
