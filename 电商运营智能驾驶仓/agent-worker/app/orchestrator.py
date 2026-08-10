@@ -6,9 +6,23 @@ from app.tools.nest_client import fetch_product
 from app.tools.registry import assert_tool_allowed, list_allowed_tools
 
 
+# 助手 PRD 六场景（五快捷入口 + 自由提问）
+ASSISTANT_SCENE_CODES: frozenset[str] = frozenset(
+    {
+        "analyze_sales",
+        "analyze_product",
+        "daily_report",
+        "optimize_product",
+        "analyze_competitor",
+        "free_text",
+    }
+)
+
+
 class Orchestrator:
     """MVP：固定场景路由骨架；禁止多 Agent 自由协作。"""
 
+    # 场景 → Tool 编排映射（助手五场景 + 内部 diagnose/content）
     SCENE_ROUTES: dict[str, list[str]] = {
         "analyze_sales": ["get_sales", "get_orders", "get_traffic", "get_product"],
         "analyze_product": ["get_product", "get_sales", "get_traffic", "analyze_product"],
@@ -30,6 +44,13 @@ class Orchestrator:
             assert_tool_allowed(name)
         return tools
 
+    def assert_assistant_scene(self, scene_code: str) -> None:
+        if scene_code not in ASSISTANT_SCENE_CODES:
+            raise ValueError(
+                "illegal sceneCode; allowed: "
+                + ", ".join(sorted(ASSISTANT_SCENE_CODES))
+            )
+
     async def run_scaffold(self, scene_code: str, payload: dict[str, Any]) -> dict[str, Any]:
         planned = self.plan_tools(scene_code)
         tool_results = await self._execute_available_tools(planned, payload)
@@ -38,6 +59,7 @@ class Orchestrator:
         return {
             "sceneCode": scene_code,
             "plannedTools": planned,
+            "routeMapped": scene_code in self.SCENE_ROUTES,
             "allowedToolsCatalog": list_allowed_tools(),
             "toolResults": tool_results,
             "llm": {

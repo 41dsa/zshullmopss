@@ -1,12 +1,17 @@
-import { Controller, Get } from '@nestjs/common';
-import { Public } from '../common/auth/public.decorator';
+import { Body, Controller, Post } from '@nestjs/common';
+import { RequestUser } from '../auth/jwt.strategy';
+import { CurrentUser } from '../common/auth/current-user.decorator';
+import { Roles } from '../common/auth/roles.decorator';
+import { AssistantService } from './assistant.service';
+import { CreateSessionDto } from './dto/create-session.dto';
 
-/** Assistant 模块占位控制器；业务接口在后续功能任务中实现 */
 @Controller('assistant')
 export class AssistantController {
-  @Public()
-  @Get('_meta')
-  meta() {
-    return { module: 'assistant', status: 'scaffold' };
+  constructor(private readonly assistantService: AssistantService) {}
+
+  @Post('sessions')
+  @Roles('operator', 'ops_lead', 'admin')
+  createSession(@CurrentUser() user: RequestUser, @Body() body: CreateSessionDto) {
+    return this.assistantService.createSession(Number(user.id), body);
   }
 }

@@ -83,6 +83,14 @@ async def optimize(body: ScaffoldRequest) -> dict:
 
 @app.post("/v1/assistant", dependencies=[Depends(require_internal_token)])
 async def assistant(body: ScaffoldRequest, orchestrator: Orchestrator = Depends(get_orchestrator)) -> dict:
+    try:
+        orchestrator.assert_assistant_scene(body.scene_code)
+    except ValueError as exc:
+        return {
+            "status": "error",
+            "message": str(exc),
+            "sceneCode": body.scene_code,
+        }
     return await orchestrator.run_scaffold(body.scene_code, body.payload)
 
 

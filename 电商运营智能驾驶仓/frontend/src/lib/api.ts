@@ -1145,6 +1145,38 @@ export async function createTaskFromDiagnosis(
   })
 }
 
+export type AssistantSceneCode =
+  | 'analyze_sales'
+  | 'analyze_product'
+  | 'daily_report'
+  | 'optimize_product'
+  | 'analyze_competitor'
+  | 'free_text'
+
+export interface CreateAssistantSessionResult {
+  sessionId: number
+  sceneCode: AssistantSceneCode
+  title: string | null
+}
+
+export async function createAssistantSession(body: {
+  sceneCode: AssistantSceneCode
+  question?: string
+}): Promise<CreateAssistantSessionResult> {
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      sessionId: Math.floor(Math.random() * 10000) + 300,
+      sceneCode: body.sceneCode,
+      title: body.question?.trim() || body.sceneCode,
+    }
+  }
+  return request<CreateAssistantSessionResult>('/api/v1/assistant/sessions', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
 export interface OptimizationPlanView {
   id: number
   diagnosisReportId: number
