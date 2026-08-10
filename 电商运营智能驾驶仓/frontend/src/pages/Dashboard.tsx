@@ -386,7 +386,16 @@ export default function Dashboard() {
                         <span className="text-[13px] font-semibold text-[#0f1117]">{item.problem}</span>
                       </div>
                       <p className="text-[11px] text-[#9ca3af] mb-1">
-                        {item.productName} · #{item.productId} · 报告 {item.reportId}
+                        {item.productName}
+                        {item.priority === 'high'
+                          ? ' · 高优先级'
+                          : item.priority === 'medium'
+                            ? ' · 中优先级'
+                            : item.priority === 'low'
+                              ? ' · 低优先级'
+                              : ''}
+                        {' · '}
+                        编号 {item.reportId}
                       </p>
                       <p className="text-[12px] text-[#374151] leading-relaxed">
                         原因：{item.reasonSummary || '—'}。建议：{item.suggestionSummary || '—'}

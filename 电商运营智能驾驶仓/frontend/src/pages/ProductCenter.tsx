@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
+  createProductDiagnosis,
   fetchProductDetail,
+  fetchProductDiagnoses,
   fetchProducts,
+  type DiagnosisReportView,
   type ProductDetailView,
   type ProductListItemView,
 } from '@/lib/api'
@@ -44,11 +47,105 @@ function EmptyBlock({ text }: { text: string }) {
   return <div className="text-[12px] text-[#9ca3af] py-3">{text}</div>
 }
 
-function ModuleCard({ title, children }: { title: string; children: ReactNode }) {
+function ModuleCard({
+  title,
+  children,
+  action,
+}: {
+  title: string
+  children: ReactNode
+  action?: ReactNode
+}) {
   return (
     <div className="bg-white border border-[#e5e7eb] rounded-xl p-4">
-      <h3 className="text-[13px] font-semibold text-[#0f1117] mb-3">{title}</h3>
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <h3 className="text-[13px] font-semibold text-[#0f1117]">{title}</h3>
+        {action}
+      </div>
       {children}
+    </div>
+  )
+}
+
+function diagnosisStatusLabel(status: string): string {
+  if (status === 'succeeded') return '新生成'
+  if (status === 'reused') return '沿用近期结果'
+  if (status === 'failed') return '生成失败'
+  if (status === 'running') return '生成中'
+  return status
+}
+
+function diagnosisPriorityLabel(priority: string): string {
+  if (priority === 'high') return '高优先级'
+  if (priority === 'medium') return '中优先级'
+  if (priority === 'low') return '低优先级'
+  return priority
+}
+
+/** 历史主行时间：08-10 12:20 */
+function formatDiagnosisShortTime(iso: string): string {
+  const date = new Date(iso)
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  const hours = String(date.getHours()).padStart(2, '0')
+  const minutes = String(date.getMinutes()).padStart(2, '0')
+  return `${month}-${day} ${hours}:${minutes}`
+}
+
+function DiagnosisBody({
+  report,
+  productName,
+  externalProductId,
+}: {
+  report: DiagnosisReportView | NonNullable<ProductDetailView['latestDiagnosis']>
+  productName: string
+  externalProductId: string
+}) {
+  return (
+    <div className="space-y-2 text-[12px] text-[#374151]">
+      <div className="text-[12px] text-[#0f1117] font-medium">
+        {productName}
+        <span className="text-[#9ca3af] font-normal"> · {externalProductId}</span>
+      </div>
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="text-[11px] font-semibold text-[#dc2626] bg-[#fff1f2] px-1.5 py-0.5 rounded">
+          {diagnosisPriorityLabel(report.priority)}
+        </span>
+        <span className="text-[11px] text-[#6b7280]">{diagnosisStatusLabel(report.status)}</span>
+        <span className="text-[11px] text-[#9ca3af]">{formatDateTime(report.createdAt)}</span>
+        <span className="text-[11px] text-[#9ca3af] ml-auto">编号 {report.id}</span>
+      </div>
+      <div className="font-medium text-[#0f1117]">{report.problem}</div>
+      <div>
+        <div className="text-[11px] text-[#9ca3af] mb-1">原因</div>
+        <ul className="list-disc pl-4 space-y-0.5 text-[#6b7280]">
+          {report.reasons.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+      </div>
+      <div>
+        <div className="text-[11px] text-[#9ca3af] mb-1">建议</div>
+        <ul className="list-disc pl-4 space-y-0.5 text-[#6b7280]">
+          {report.suggestions.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+      </div>
+      {'evidence' in report && report.evidence.length > 0 ? (
+        <div>
+          <div className="text-[11px] text-[#9ca3af] mb-1">证据</div>
+          <ul className="list-disc pl-4 space-y-0.5 text-[#6b7280]">
+            {report.evidence.map((item, index) => (
+              <li key={`${String(item.metricName ?? 'e')}-${index}`}>
+                {String(item.metricName ?? 'metric')}
+                {item.value != null ? ` = ${String(item.value)}` : ''}
+                {item.changeDesc != null ? `（${String(item.changeDesc)}）` : ''}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -67,6 +164,11 @@ export default function ProductCenter() {
   const [detail, setDetail] = useState<ProductDetailView | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
+  const [diagnoseLoading, setDiagnoseLoading] = useState(false)
+  const [diagnoseMessage, setDiagnoseMessage] = useState('')
+  const [diagnoseError, setDiagnoseError] = useState('')
+  const [activeDiagnosis, setActiveDiagnosis] = useState<DiagnosisReportView | null>(null)
+  const [diagnosisHistory, setDiagnosisHistory] = useState<DiagnosisReportView[]>([])
   const reportIdFromQuery = searchParams.get('reportId')
 
   const reloadList = useCallback(async () => {
@@ -104,12 +206,20 @@ export default function ProductCenter() {
     if (!Number.isInteger(productId) || productId <= 0) return
     setDetailLoading(true)
     setDetailError('')
+    setDiagnoseMessage('')
+    setDiagnoseError('')
     try {
-      const result = await fetchProductDetail(productId)
+      const [result, history] = await Promise.all([
+        fetchProductDetail(productId),
+        fetchProductDiagnoses(productId, 1, 5),
+      ])
       setDetail(result)
       setSelected(result.basicInfo)
+      setDiagnosisHistory(history.list)
+      setActiveDiagnosis(null)
     } catch (error) {
       setDetail(null)
+      setDiagnosisHistory([])
       setDetailError(error instanceof Error ? error.message : '加载详情失败')
     } finally {
       setDetailLoading(false)
@@ -129,8 +239,43 @@ export default function ProductCenter() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, selected?.id])
 
+  const runDiagnosis = useCallback(
+    async (forceRefresh: boolean) => {
+      const productId = detail?.basicInfo.id ?? selected?.id
+      if (!productId) return
+      setDiagnoseLoading(true)
+      setDiagnoseError('')
+      setDiagnoseMessage('')
+      try {
+        const result = await createProductDiagnosis(productId, { forceRefresh })
+        setActiveDiagnosis(result.report)
+        if (result.jobStatus === 'reused') {
+          setDiagnoseMessage(
+            `已沿用近期结果（编号 ${result.report.reuseOfReportId ?? result.reportId}），未重新调用 AI`,
+          )
+        } else if (result.jobStatus === 'failed') {
+          setDiagnoseError(result.report.problem || '诊断失败，可点「强制刷新」重试')
+        } else {
+          setDiagnoseMessage('诊断已完成')
+        }
+        const [freshDetail, history] = await Promise.all([
+          fetchProductDetail(productId),
+          fetchProductDiagnoses(productId, 1, 5),
+        ])
+        setDetail(freshDetail)
+        setDiagnosisHistory(history.list)
+      } catch (error) {
+        setDiagnoseError(error instanceof Error ? error.message : '触发诊断失败')
+      } finally {
+        setDiagnoseLoading(false)
+      }
+    },
+    [detail?.basicInfo.id, selected?.id],
+  )
+
   const basic = detail?.basicInfo ?? selected
   const selectedStatus = scoreStatus(basic?.aiScore ?? null)
+  const diagnosisToShow = activeDiagnosis ?? detail?.latestDiagnosis ?? null
 
   return (
     <div className="space-y-4 max-w-[1400px]">
@@ -336,39 +481,88 @@ export default function ProductCenter() {
               )}
             </ModuleCard>
 
-            <ModuleCard title="5. AI 诊断">
-              {detail.latestDiagnosis == null ? (
-                <EmptyBlock text="暂无诊断报告（可在后续「AI 商品诊断」生成）" />
-              ) : (
-                <div className="space-y-2 text-[12px] text-[#374151]">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-semibold text-[#dc2626] bg-[#fff1f2] px-1.5 py-0.5 rounded">
-                      {detail.latestDiagnosis.priority}
-                    </span>
-                    <span className="text-[11px] text-[#9ca3af]">#{detail.latestDiagnosis.id}</span>
-                  </div>
-                  <div className="font-medium text-[#0f1117]">{detail.latestDiagnosis.problem}</div>
-                  <div>
-                    <div className="text-[11px] text-[#9ca3af] mb-1">原因</div>
-                    <ul className="list-disc pl-4 space-y-0.5 text-[#6b7280]">
-                      {detail.latestDiagnosis.reasons.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-[#9ca3af] mb-1">建议</div>
-                    <ul className="list-disc pl-4 space-y-0.5 text-[#6b7280]">
-                      {detail.latestDiagnosis.suggestions.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div className="text-[11px] text-[#9ca3af]">
-                    {formatDateTime(detail.latestDiagnosis.createdAt)}
-                  </div>
+            <ModuleCard
+              title="5. AI 诊断"
+              action={
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={diagnoseLoading}
+                    onClick={() => void runDiagnosis(false)}
+                    className="text-[11px] px-2 py-1 rounded-md border border-[#e5e7eb] text-[#374151] hover:bg-[#f9fafb] disabled:opacity-50"
+                  >
+                    {diagnoseLoading ? '诊断中…' : '触发诊断'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={diagnoseLoading}
+                    onClick={() => void runDiagnosis(true)}
+                    className="text-[11px] px-2 py-1 rounded-md bg-[#2563eb] text-white hover:bg-[#1d4ed8] disabled:opacity-50"
+                  >
+                    强制刷新
+                  </button>
                 </div>
+              }
+            >
+              {diagnoseMessage ? (
+                <div className="text-[11px] text-[#059669] mb-2">{diagnoseMessage}</div>
+              ) : null}
+              {diagnoseError ? (
+                <div className="text-[11px] text-[#dc2626] mb-2">{diagnoseError}</div>
+              ) : null}
+              {diagnosisToShow == null ? (
+                <EmptyBlock text="暂无诊断报告，点击「触发诊断」生成" />
+              ) : (
+                <DiagnosisBody
+                  report={diagnosisToShow}
+                  productName={basic.productName}
+                  externalProductId={basic.externalProductId}
+                />
               )}
+              {diagnosisHistory.length > 0 ? (
+                <div className="mt-3 pt-3 border-t border-[#f3f4f6]">
+                  <div className="text-[11px] text-[#9ca3af] mb-2">近期历史</div>
+                  <ul className="space-y-2">
+                    {diagnosisHistory.map((item) => {
+                      const problemPreview =
+                        item.problem.length > 48 ? `${item.problem.slice(0, 48)}…` : item.problem
+                      const isActive = diagnosisToShow?.id === item.id
+                      return (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            onClick={() => setActiveDiagnosis(item)}
+                            className={`text-left w-full rounded-lg border px-2.5 py-2 hover:bg-[#f9fafb] ${
+                              isActive ? 'border-[#bfdbfe] bg-[#eff6ff]' : 'border-[#f3f4f6]'
+                            }`}
+                          >
+                            <div className="text-[11px] text-[#0f1117] font-medium leading-relaxed">
+                              {basic.productName}
+                              <span className="text-[#9ca3af] font-normal">
+                                {' '}
+                                · 编码 {basic.externalProductId}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-[#6b7280] leading-relaxed">
+                              {formatDiagnosisShortTime(item.createdAt)}
+                              {' · '}
+                              {diagnosisStatusLabel(item.status)}
+                              {' · '}
+                              {diagnosisPriorityLabel(item.priority)}
+                            </div>
+                            <div className="flex items-end justify-between gap-2 mt-1">
+                              <div className="text-[11px] text-[#374151] leading-relaxed">
+                                {problemPreview}
+                              </div>
+                              <div className="text-[10px] text-[#9ca3af] shrink-0">编号 {item.id}</div>
+                            </div>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </div>
+              ) : null}
             </ModuleCard>
 
             <ModuleCard title="6. 优化方案">

@@ -1006,6 +1006,103 @@ export async function fetchProductDetail(productId: number): Promise<ProductDeta
   return request<ProductDetailView>(`/api/v1/products/${productId}`)
 }
 
+export interface DiagnosisReportView {
+  id: number
+  productId: number
+  rangeStart: string | null
+  rangeEnd: string | null
+  problem: string
+  reasons: string[]
+  suggestions: string[]
+  priority: string
+  evidence: Array<Record<string, unknown>>
+  status: string
+  reuseOfReportId: number | null
+  createdBy: number | null
+  createdAt: string
+}
+
+export interface CreateDiagnosisResult {
+  reportId: number
+  jobStatus: 'succeeded' | 'running' | 'reused' | 'failed'
+  report: DiagnosisReportView
+  llmMode: string | null
+}
+
+export async function createProductDiagnosis(
+  productId: number,
+  body?: { forceRefresh?: boolean; rangeStart?: string; rangeEnd?: string },
+): Promise<CreateDiagnosisResult> {
+  if (USE_MOCK) {
+    await delay(400)
+    const report: DiagnosisReportView = {
+      id: 9001,
+      productId,
+      rangeStart: '2026-08-04',
+      rangeEnd: '2026-08-10',
+      problem: '模拟诊断：转化率偏低，建议优化主图与卖点',
+      reasons: ['详情页卖点不足', '促销相对弱势'],
+      suggestions: ['优化主图', '评估限时优惠'],
+      priority: 'high',
+      evidence: [{ metricName: 'conversion_rate', value: '0.028' }],
+      status: body?.forceRefresh ? 'succeeded' : 'reused',
+      reuseOfReportId: body?.forceRefresh ? null : 9000,
+      createdBy: 1,
+      createdAt: new Date().toISOString(),
+    }
+    return {
+      reportId: report.id,
+      jobStatus: body?.forceRefresh ? 'succeeded' : 'reused',
+      report,
+      llmMode: 'mock',
+    }
+  }
+  return request<CreateDiagnosisResult>(`/api/v1/products/${productId}/diagnoses`, {
+    method: 'POST',
+    body: JSON.stringify(body ?? {}),
+  })
+}
+
+export async function fetchProductDiagnoses(
+  productId: number,
+  page = 1,
+  pageSize = 10,
+): Promise<{ list: DiagnosisReportView[]; total: number }> {
+  if (USE_MOCK) {
+    await delay(150)
+    return { list: [], total: 0 }
+  }
+  const search = new URLSearchParams({
+    page: String(page),
+    pageSize: String(pageSize),
+  })
+  return request<{ list: DiagnosisReportView[]; total: number }>(
+    `/api/v1/products/${productId}/diagnoses?${search.toString()}`,
+  )
+}
+
+export async function fetchDiagnosisReport(reportId: number): Promise<DiagnosisReportView> {
+  if (USE_MOCK) {
+    await delay(150)
+    return {
+      id: reportId,
+      productId: 1,
+      rangeStart: null,
+      rangeEnd: null,
+      problem: '模拟报告',
+      reasons: [],
+      suggestions: [],
+      priority: 'medium',
+      evidence: [],
+      status: 'succeeded',
+      reuseOfReportId: null,
+      createdBy: null,
+      createdAt: new Date().toISOString(),
+    }
+  }
+  return request<DiagnosisReportView>(`/api/v1/diagnoses/${reportId}`)
+}
+
 export async function fetchProductData(productId: number): Promise<ProductDataView> {
   if (USE_MOCK) {
     await delay(200)

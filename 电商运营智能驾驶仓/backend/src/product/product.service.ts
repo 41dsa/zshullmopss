@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Between, Repository } from 'typeorm';
+import { Between, In, Repository } from 'typeorm';
 import { PRODUCT_METRICS_LOOKBACK_DAYS } from '../data/data.service';
 import { DiagnosisReport } from '../platform/entities/diagnosis-report.entity';
 import { OptimizationPlan } from '../platform/entities/optimization-plan.entity';
@@ -268,7 +268,10 @@ export class ProductService {
     const [review, latestDiagnosis, plans, logs] = await Promise.all([
       this.reviewRepository.findOne({ where: { productId: product.id } }),
       this.diagnosisRepository.findOne({
-        where: { productId: product.id },
+        where: {
+          productId: product.id,
+          status: In(['succeeded', 'reused']),
+        },
         order: { createdAt: 'DESC' },
       }),
       this.planRepository.find({

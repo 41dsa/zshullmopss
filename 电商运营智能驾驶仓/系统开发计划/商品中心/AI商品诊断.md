@@ -6,7 +6,7 @@
 | 功能 | AI商品诊断 |
 | 优先级 | P0 |
 | 建议周次 | W3 |
-| 状态 | 未开始 |
+| 状态 | Done |
 | 对齐 | analyze_product；诊断 ≤30s；复用规则 |
 
 ---
@@ -68,5 +68,8 @@
 
 ## 7. 完成记录
 
-- Done：
+- Done：2026-08-10 验收通过
 - 摘要：
+  1. `POST /api/v1/products/{id}/diagnoses`：短时窗复用（`DIAGNOSIS_REUSE_HOURS`，默认 6h）或调 Agent Worker 生成报告；写 `diagnosis_report` / `product_operation_log` / `audit_log`；失败可 `forceRefresh` 重试。
+  2. `GET .../diagnoses` 历史列表、`GET /api/v1/diagnoses/{reportId}` 详情；商品详情仅展示 succeeded/reused。
+  3. 商品中心「触发诊断 / 强制刷新」+ 证据与近期历史（商品名/编码/中文状态优先级）；复用/成功/失败有提示。

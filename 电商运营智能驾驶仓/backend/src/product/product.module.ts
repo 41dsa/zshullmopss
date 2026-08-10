@@ -6,6 +6,9 @@ import { ProductDailyStat } from '../platform/entities/product-daily-stat.entity
 import { ProductOperationLog } from '../platform/entities/product-operation-log.entity';
 import { ProductReviewSummary } from '../platform/entities/product-review-summary.entity';
 import { Product } from '../platform/entities/product.entity';
+import { AuditLog } from '../task/entities/audit-log.entity';
+import { DiagnosisController } from './diagnosis.controller';
+import { DiagnosisService } from './diagnosis.service';
 import { ProductController } from './product.controller';
 import { ProductService } from './product.service';
 
@@ -18,10 +21,11 @@ import { ProductService } from './product.service';
       DiagnosisReport,
       OptimizationPlan,
       ProductOperationLog,
+      AuditLog,
     ]),
   ],
-  controllers: [ProductController],
-  providers: [ProductService],
-  exports: [ProductService],
+  controllers: [ProductController, DiagnosisController],
+  providers: [ProductService, DiagnosisService],
+  exports: [ProductService, DiagnosisService],
 })
 export class ProductModule {}
