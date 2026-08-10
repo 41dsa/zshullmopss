@@ -1286,6 +1286,55 @@ export async function createTaskFromAssistantMessage(
   )
 }
 
+export type ContentTypeCode = 'title' | 'selling_point' | 'video_script' | 'description'
+
+export interface ContentItemView {
+  id: number
+  productId: number
+  contentType: string
+  contentText: string
+  variantNo: number
+  source: string
+  diagnosisReportId: number | null
+  createdBy: number | null
+  createdAt: string
+}
+
+export interface GenerateContentResult {
+  items: ContentItemView[]
+  llmMode: string | null
+}
+
+/** 生成内容候选并落库；MVP 仅 title，不发布到平台 */
+export async function generateContent(body: {
+  productId: number
+  contentType: ContentTypeCode
+  diagnosisReportId?: number
+}): Promise<GenerateContentResult> {
+  if (USE_MOCK) {
+    await delay(400)
+    const now = new Date().toISOString()
+    return {
+      items: [1, 2, 3].map((variantNo) => ({
+        id: Math.floor(Math.random() * 10000) + variantNo,
+        productId: body.productId,
+        contentType: body.contentType,
+        contentText: `模拟标题候选 ${variantNo} · 商品#${body.productId}`,
+        variantNo,
+        source: 'content_center',
+        diagnosisReportId: body.diagnosisReportId ?? null,
+        createdBy: 1,
+        createdAt: now,
+      })),
+      llmMode: 'mock',
+    }
+  }
+  return request<GenerateContentResult>('/api/v1/contents/generate', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
 export interface OptimizationPlanView {
   id: number
   diagnosisReportId: number

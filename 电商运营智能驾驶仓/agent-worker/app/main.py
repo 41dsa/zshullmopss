@@ -2,6 +2,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from app.agents.assistant_chat import run_assistant_chat
+from app.agents.content_generate import generate_content
 from app.agents.product_diagnose import diagnose_product
 from app.agents.product_optimize import optimize_from_diagnosis
 from app.config import get_settings
@@ -108,5 +109,16 @@ async def assistant(body: ScaffoldRequest, orchestrator: Orchestrator = Depends(
 
 
 @app.post("/v1/content", dependencies=[Depends(require_internal_token)])
-async def content(body: ScaffoldRequest, orchestrator: Orchestrator = Depends(get_orchestrator)) -> dict:
-    return await orchestrator.run_scaffold("content", body.payload)
+async def content(body: ScaffoldRequest) -> dict:
+    """内容生成：MVP 支持 title 多候选；不发布到平台。"""
+    settings = get_settings()
+    try:
+        return await generate_content(settings, LlmClient(settings), body.payload or {})
+    except Exception as exc:  # noqa: BLE001
+        payload = body.payload or {}
+        return {
+            "status": "error",
+            "message": str(exc),
+            "sceneCode": "content",
+            "productId": payload.get("productId") or payload.get("product_id"),
+        }

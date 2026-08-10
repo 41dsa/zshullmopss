@@ -1,0 +1,19 @@
+import { Type } from 'class-transformer';
+import { IsIn, IsInt, IsOptional, Min } from 'class-validator';
+
+/** 内容生成入参；MVP 仅实现 contentType=title */
+export class GenerateContentDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  productId!: number;
+
+  @IsIn(['title', 'selling_point', 'video_script', 'description'])
+  contentType!: 'title' | 'selling_point' | 'video_script' | 'description';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  diagnosisReportId?: number;
+}
