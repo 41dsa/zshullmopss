@@ -90,6 +90,17 @@ SELECT * FROM (VALUES
     0::smallint
   ),
   (
+    '跟进逾期售后工单 — 站内提醒验收',
+    '截止已过，用于验收任务到期站内提醒（remind_sent 初始为 false）。',
+    'manual',
+    'high',
+    'todo',
+    3::bigint,
+    2::bigint,
+    ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - INTERVAL '1 day' + TIME '10:00') AT TIME ZONE 'Asia/Shanghai',
+    0::smallint
+  ),
+  (
     '调价建议待主管审批',
     '无线耳机 Pro 调价方案，等待运营主管审批。',
     'ai_suggestion',

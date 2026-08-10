@@ -11,6 +11,7 @@ import { AssistantModule } from './assistant/assistant.module';
 import { ProductModule } from './product/product.module';
 import { ContentModule } from './content/content.module';
 import { TaskModule } from './task/task.module';
+import { NotificationModule } from './notification/notification.module';
 import { SettingsModule } from './settings/settings.module';
 import { HealthModule } from './health/health.module';
 import { RedisModule } from './redis/redis.module';
@@ -50,6 +51,7 @@ import { AgentWorkerModule } from './common/agent/agent-worker.module';
     ProductModule,
     ContentModule,
     TaskModule,
+    NotificationModule,
     SettingsModule,
   ],
 })

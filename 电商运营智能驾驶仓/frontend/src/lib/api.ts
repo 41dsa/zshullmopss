@@ -729,6 +729,83 @@ export async function approveTask(
   })
 }
 
+export interface SiteNotificationView {
+  id: number
+  title: string
+  content: string
+  notifyType: string
+  refType: string | null
+  refId: number | null
+  isRead: boolean
+  createdAt: string
+}
+
+const MOCK_NOTIFICATIONS: SiteNotificationView[] = [
+  {
+    id: 1,
+    title: '任务已到期',
+    content: '「跟进逾期售后工单」已过截止时间，请尽快处理。',
+    notifyType: 'task_due',
+    refType: 'task',
+    refId: 1,
+    isRead: false,
+    createdAt: new Date().toISOString(),
+  },
+  {
+    id: 2,
+    title: '平台数据同步失败',
+    content: '任务 #3 失败：模拟失败',
+    notifyType: 'sync_failed',
+    refType: 'platform_sync_job',
+    refId: 3,
+    isRead: true,
+    createdAt: new Date(Date.now() - 3600_000).toISOString(),
+  },
+]
+
+export async function fetchNotifications(params?: {
+  isRead?: boolean
+  page?: number
+  pageSize?: number
+}): Promise<{ list: SiteNotificationView[]; total: number; unreadCount: number }> {
+  const page = params?.page ?? 1
+  const pageSize = params?.pageSize ?? 20
+  if (USE_MOCK) {
+    await delay(150)
+    let list = [...MOCK_NOTIFICATIONS]
+    if (params?.isRead !== undefined) {
+      list = list.filter((item) => item.isRead === params.isRead)
+    }
+    return {
+      list: list.slice((page - 1) * pageSize, page * pageSize),
+      total: list.length,
+      unreadCount: MOCK_NOTIFICATIONS.filter((item) => !item.isRead).length,
+    }
+  }
+  const search = new URLSearchParams({
+    page: String(page),
+    pageSize: String(pageSize),
+  })
+  if (params?.isRead !== undefined) {
+    search.set('isRead', String(params.isRead))
+  }
+  return request<{ list: SiteNotificationView[]; total: number; unreadCount: number }>(
+    `/api/v1/notifications?${search.toString()}`,
+  )
+}
+
+export async function markNotificationRead(notificationId: number): Promise<{ success: true }> {
+  if (USE_MOCK) {
+    await delay(100)
+    const found = MOCK_NOTIFICATIONS.find((item) => item.id === notificationId)
+    if (found) found.isRead = true
+    return { success: true }
+  }
+  return request<{ success: true }>(`/api/v1/notifications/${notificationId}/read`, {
+    method: 'POST',
+  })
+}
+
 export async function fetchProductData(productId: number): Promise<ProductDataView> {
   if (USE_MOCK) {
     await delay(200)
