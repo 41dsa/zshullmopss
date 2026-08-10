@@ -20,7 +20,7 @@ ASSISTANT_SCENE_CODES: frozenset[str] = frozenset(
 
 
 class Orchestrator:
-    """MVP：固定场景路由骨架；禁止多 Agent 自由协作。"""
+    """场景固定路由 + 可插拔协作规划（T3-05）；平台写不在 Agent Tool 内。"""
 
     # 场景 → Tool 编排映射（助手五场景 + 内部 diagnose/content）
     SCENE_ROUTES: dict[str, list[str]] = {
@@ -43,6 +43,25 @@ class Orchestrator:
         for name in tools:
             assert_tool_allowed(name)
         return tools
+
+    def plan_collaboration_agents(self, question: str) -> list[str]:
+        """根据问题关键词动态选定专家 Agent（可插拔；非固定五场景）。"""
+        from app.agents.collaborate import SPECIALIST_REGISTRY
+
+        text = (question or "").lower()
+        scored: list[tuple[int, str]] = []
+        for code, meta in SPECIALIST_REGISTRY.items():
+            score = 0
+            for kw in meta.get("keywords") or ():
+                if str(kw).lower() in text:
+                    score += 1
+            if score > 0:
+                scored.append((score, code))
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        if scored:
+            return [code for _, code in scored[:3]]
+        # 默认双专家，保证非固定问题也能协作
+        return ["sales_analyst", "product_analyst"]
 
     def assert_assistant_scene(self, scene_code: str) -> None:
         if scene_code not in ASSISTANT_SCENE_CODES:

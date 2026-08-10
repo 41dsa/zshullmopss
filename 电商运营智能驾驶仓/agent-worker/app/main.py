@@ -2,6 +2,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from app.agents.assistant_chat import run_assistant_chat
+from app.agents.collaborate import run_collaboration
 from app.agents.content_generate import generate_content
 from app.agents.product_diagnose import diagnose_product
 from app.agents.product_optimize import optimize_from_diagnosis
@@ -107,6 +108,31 @@ async def assistant(body: ScaffoldRequest, orchestrator: Orchestrator = Depends(
             "status": "error",
             "message": str(exc),
             "sceneCode": body.scene_code,
+        }
+
+
+@app.post("/v1/collaborate", dependencies=[Depends(require_internal_token)])
+async def collaborate(
+    body: ScaffoldRequest,
+    orchestrator: Orchestrator = Depends(get_orchestrator),
+) -> dict:
+    """T3-05：多 Agent 自由协作（动态规划 + 消息 + 冲突消解）；无写 Tool。"""
+    settings = await settings_with_ai_config(get_settings())
+    payload = body.payload or {}
+    max_rounds = payload.get("maxRounds") or payload.get("max_rounds") or 4
+    try:
+        return await run_collaboration(
+            settings,
+            LlmClient(settings),
+            orchestrator,
+            payload,
+            max_rounds=int(max_rounds),
+        )
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "status": "error",
+            "message": str(exc),
+            "mode": "collaborate",
         }
 
 

@@ -102,6 +102,16 @@ export const AI_CONFIG_DEFS: ReadonlyArray<{
     defaultValue: '*',
     description: '允许自动执行的连接 ID（逗号分隔）；* 表示全部',
   },
+  {
+    key: 'agent_collab.enabled',
+    defaultValue: '1',
+    description: '多 Agent 自由协作开关：0 关闭 | 1 开启（默认开，仅读 Tool）',
+  },
+  {
+    key: 'agent_collab.max_rounds',
+    defaultValue: '4',
+    description: '协作最大轮次（含 planner/resolver；建议 3–6）',
+  },
 ];
 
 export const AI_CONFIG_SECRET_KEYS = new Set(

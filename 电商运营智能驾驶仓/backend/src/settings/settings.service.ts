@@ -67,6 +67,11 @@ export interface AutoExecPolicy {
   allowConnectionIds: string[] | '*';
 }
 
+export interface AgentCollabPolicy {
+  enabled: boolean;
+  maxRounds: number;
+}
+
 export interface AuditLogSubjectRefs {
   taskTitle: string | null;
   contentPreview: string | null;
@@ -257,6 +262,21 @@ export class SettingsService {
     }
 
     return { mode, allowActions, allowConnectionIds };
+  }
+
+  /** Phase 3C：多 Agent 协作策略（默认开启；仅读 Tool） */
+  async getAgentCollabPolicy(): Promise<AgentCollabPolicy> {
+    await this.ensureDefaults();
+    const map = await this.loadPlainMap();
+    const enabledRaw = (map.get('agent_collab.enabled') || '1').trim();
+    const roundsRaw = (map.get('agent_collab.max_rounds') || '4').trim();
+    const rounds = Number(roundsRaw);
+    return {
+      enabled: enabledRaw === '1' || enabledRaw.toLowerCase() === 'true',
+      maxRounds: Number.isFinite(rounds)
+        ? Math.min(8, Math.max(2, Math.trunc(rounds)))
+        : 4,
+    };
   }
 
   async upsertAiConfig(
@@ -671,6 +691,18 @@ export class SettingsService {
         );
       }
       return mode;
+    }
+
+    if (key === 'agent_collab.enabled') {
+      return trimmed === '1' || trimmed.toLowerCase() === 'true' ? '1' : '0';
+    }
+
+    if (key === 'agent_collab.max_rounds') {
+      const n = Number(trimmed);
+      if (!Number.isFinite(n) || n < 2 || n > 8) {
+        throw new BadRequestException('agent_collab.max_rounds 须为 2–8 整数');
+      }
+      return String(Math.trunc(n));
     }
 
     if (key === 'platform_write.allow_actions') {

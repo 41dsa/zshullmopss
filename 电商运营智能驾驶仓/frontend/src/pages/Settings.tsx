@@ -169,6 +169,8 @@ export default function Settings() {
   const [autoExecMode, setAutoExecMode] = useState('suggest_only')
   const [autoExecAllowActions, setAutoExecAllowActions] = useState('product_title')
   const [autoExecAllowConnectionIds, setAutoExecAllowConnectionIds] = useState('*')
+  const [agentCollabEnabled, setAgentCollabEnabled] = useState('1')
+  const [agentCollabMaxRounds, setAgentCollabMaxRounds] = useState('4')
   const [aiLoading, setAiLoading] = useState(false)
   const [aiError, setAiError] = useState('')
   const [savingAi, setSavingAi] = useState(false)
@@ -316,6 +318,8 @@ export default function Settings() {
         setAutoExecMode(result.autoExecMode)
         setAutoExecAllowActions(result.autoExecAllowActions)
         setAutoExecAllowConnectionIds(result.autoExecAllowConnectionIds)
+        setAgentCollabEnabled(result.agentCollabEnabled)
+        setAgentCollabMaxRounds(result.agentCollabMaxRounds)
       } catch (error) {
         if (!cancelled) setAiError(error instanceof Error ? error.message : '加载 AI 配置失败')
       } finally {
@@ -429,12 +433,14 @@ export default function Settings() {
         autoExecMode,
         autoExecAllowActions: autoExecAllowActions.trim() || 'product_title',
         autoExecAllowConnectionIds: autoExecAllowConnectionIds.trim() || '*',
+        agentCollabEnabled,
+        agentCollabMaxRounds: agentCollabMaxRounds.trim() || '4',
       })
       if (aiApiKey.trim()) {
         setAiHasApiKey(true)
         setAiApiKey('')
       }
-      setSavedTip('AI / 写入 / 自动执行配置已保存；Worker 约 30 秒内拉取 LLM 配置')
+      setSavedTip('AI / 写入 / 自动执行 / 协作配置已保存；Worker 约 30 秒内拉取 LLM 配置')
     } catch (error) {
       setAiError(error instanceof Error ? error.message : '保存 AI 配置失败')
     } finally {
@@ -1157,6 +1163,39 @@ export default function Settings() {
                     placeholder="* 或 1,2"
                     className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
                   />
+                </div>
+              </div>
+
+              <div className="border-t border-[#e5e7eb] pt-4 space-y-3">
+                <div>
+                  <h3 className="text-[13px] font-semibold text-[#0f1117]">多 Agent 自由协作（T3-05）</h3>
+                  <p className="text-[11px] text-[#9ca3af] mt-0.5">
+                    固定五场景仍走原路由。开启后，AI 助手可发起动态专家协作与冲突消解；仅读 Tool，不含平台写。
+                  </p>
+                </div>
+                <div>
+                  <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">协作开关</label>
+                  <select
+                    value={agentCollabEnabled}
+                    onChange={(event) => setAgentCollabEnabled(event.target.value)}
+                    className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                  >
+                    <option value="1">开启（默认）</option>
+                    <option value="0">关闭</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">最大轮次</label>
+                  <select
+                    value={agentCollabMaxRounds}
+                    onChange={(event) => setAgentCollabMaxRounds(event.target.value)}
+                    className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                  >
+                    <option value="3">3</option>
+                    <option value="4">4（推荐）</option>
+                    <option value="5">5</option>
+                    <option value="6">6</option>
+                  </select>
                 </div>
               </div>
 

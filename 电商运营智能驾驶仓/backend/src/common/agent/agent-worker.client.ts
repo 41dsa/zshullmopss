@@ -2,7 +2,12 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AGENT_INTERNAL_HEADER } from '../constants/internal-auth';
 
-export type AgentEndpoint = 'diagnose' | 'optimize' | 'assistant' | 'content';
+export type AgentEndpoint =
+  | 'diagnose'
+  | 'optimize'
+  | 'assistant'
+  | 'content'
+  | 'collaborate';
 
 @Injectable()
 export class AgentWorkerClient {

@@ -2,10 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import AssistantStructuredCard from '@/components/AssistantStructuredCard'
 import {
+  createAgentCollabRun,
   createAssistantSession,
   createTaskFromAssistantMessage,
+  fetchAgentCollabPolicy,
   fetchAssistantMessages,
   postAssistantMessage,
+  type AgentCollabRunView,
   type AiMessageView,
   type AssistantSceneCode,
   type AssistantStructuredResult,
@@ -78,6 +81,9 @@ export default function AIAssistant() {
   const [loading, setLoading] = useState(false)
   const [sessionId, setSessionId] = useState<number | null>(null)
   const [activeScene, setActiveScene] = useState<AssistantSceneCode | null>(null)
+  const [collabEnabled, setCollabEnabled] = useState(true)
+  const [collabLoading, setCollabLoading] = useState(false)
+  const [collabRun, setCollabRun] = useState<AgentCollabRunView | null>(null)
   const [error, setError] = useState('')
   const [lastTraceId, setLastTraceId] = useState('')
   /** 按助手消息 id 记录转任务反馈 */
@@ -132,7 +138,69 @@ export default function AIAssistant() {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, loading])
+  }, [messages, loading, collabRun])
+
+  useEffect(() => {
+    let cancelled = false
+    void fetchAgentCollabPolicy()
+      .then((policy) => {
+        if (!cancelled) setCollabEnabled(policy.enabled)
+      })
+      .catch(() => {
+        if (!cancelled) setCollabEnabled(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const startCollaboration = async () => {
+    const question = input.trim() || '请综合分析近期销售与商品优化方向，并给出可执行建议。'
+    setCollabLoading(true)
+    setError('')
+    try {
+      const run = await createAgentCollabRun({
+        question,
+        sessionId: sessionId ?? undefined,
+      })
+      setCollabRun(run)
+      if (run.status === 'failed') {
+        setError(run.errorMessage || '多 Agent 协作失败')
+      } else {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `collab-user-${run.id}`,
+            role: 'user',
+            content: `[多 Agent 协作] ${question}`,
+            createdAt: new Date().toISOString(),
+          },
+          {
+            id: `collab-assistant-${run.id}`,
+            role: 'assistant',
+            content:
+              String(
+                (run.consensus as { summary?: string } | null)?.summary ||
+                  (run.result as { content?: string } | null)?.content ||
+                  '协作完成',
+              ) +
+              (run.plan
+                ? `\n\n规划专家：${((run.plan as { labels?: string[] }).labels || (run.plan as { agents?: string[] }).agents || []).join('、')}`
+                : ''),
+            createdAt: run.createdAt,
+            structuredResult:
+              ((run.result as { structuredResult?: AssistantStructuredResult } | null)
+                ?.structuredResult as AssistantStructuredResult | undefined) ?? null,
+          },
+        ])
+        setInput('')
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '多 Agent 协作失败')
+    } finally {
+      setCollabLoading(false)
+    }
+  }
 
   const reloadHistory = useCallback(async (sid: number) => {
     const history = await fetchAssistantMessages(sid)
@@ -305,7 +373,7 @@ export default function AIAssistant() {
               <button
                 key={entry.sceneCode}
                 type="button"
-                disabled={loading}
+                disabled={loading || collabLoading}
                 onClick={() => void startScene(entry)}
                 className={`text-[12px] px-3 py-1.5 rounded-md border transition-colors disabled:opacity-50 ${
                   isActive
@@ -317,8 +385,40 @@ export default function AIAssistant() {
               </button>
             )
           })}
+          <button
+            type="button"
+            disabled={!collabEnabled || loading || collabLoading}
+            onClick={() => void startCollaboration()}
+            className="text-[12px] px-3 py-1.5 rounded-md border border-[#c7d2fe] bg-[#eef2ff] text-[#3730a3] font-medium disabled:opacity-50 hover:bg-[#e0e7ff]"
+            title={
+              collabEnabled
+                ? '动态规划多专家协作并消解冲突（T3-05）'
+                : '多 Agent 协作已在设置中关闭'
+            }
+          >
+            {collabLoading ? '协作中…' : '多 Agent 协作'}
+          </button>
         </div>
         {error ? <div className="text-[11px] text-[#dc2626] mt-2">{error}</div> : null}
+        {collabRun && collabRun.messages.length > 0 ? (
+          <div className="mt-3 rounded-lg border border-[#e5e7eb] bg-white p-3 space-y-2">
+            <div className="text-[11px] font-medium text-[#374151]">
+              协作轨迹 · 运行 {collabRun.id} · {collabRun.status}
+              {(collabRun.consensus as { conflict?: boolean } | null)?.conflict
+                ? ' · 已消解冲突'
+                : ''}
+            </div>
+            {collabRun.messages.map((msg) => (
+              <div key={msg.id} className="text-[11px] text-[#4b5563]">
+                <span className="font-medium text-[#111827]">
+                  R{msg.roundNo} · {msg.agentCode}
+                </span>
+                <span className="text-[#9ca3af]">（{msg.role}）</span>
+                <div className="mt-0.5 whitespace-pre-wrap">{msg.content}</div>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">

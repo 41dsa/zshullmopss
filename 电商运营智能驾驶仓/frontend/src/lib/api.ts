@@ -265,6 +265,8 @@ export interface AiConfigFormValues {
   autoExecMode: string
   autoExecAllowActions: string
   autoExecAllowConnectionIds: string
+  agentCollabEnabled: string
+  agentCollabMaxRounds: string
 }
 
 function mapAiConfigListToForm(list: AiConfigListItem[]): AiConfigFormValues {
@@ -299,6 +301,8 @@ function mapAiConfigListToForm(list: AiConfigListItem[]): AiConfigFormValues {
       byKey['auto_exec.allow_actions']?.configValueMasked || 'product_title',
     autoExecAllowConnectionIds:
       byKey['auto_exec.allow_connection_ids']?.configValueMasked || '*',
+    agentCollabEnabled: byKey['agent_collab.enabled']?.configValueMasked || '1',
+    agentCollabMaxRounds: byKey['agent_collab.max_rounds']?.configValueMasked || '4',
   }
 }
 
@@ -326,6 +330,8 @@ export async function fetchAiConfig(): Promise<AiConfigFormValues> {
       autoExecMode: 'suggest_only',
       autoExecAllowActions: 'product_title',
       autoExecAllowConnectionIds: '*',
+      agentCollabEnabled: '1',
+      agentCollabMaxRounds: '4',
     }
   }
   const result = await request<{ list: AiConfigListItem[] }>('/api/v1/settings/ai-config')
@@ -352,6 +358,8 @@ export async function saveAiConfig(values: {
   autoExecMode: string
   autoExecAllowActions: string
   autoExecAllowConnectionIds: string
+  agentCollabEnabled: string
+  agentCollabMaxRounds: string
 }): Promise<{ success: true }> {
   if (USE_MOCK) {
     await delay(300)
@@ -409,6 +417,11 @@ export async function saveAiConfig(values: {
         {
           configKey: 'auto_exec.allow_connection_ids',
           configValue: values.autoExecAllowConnectionIds,
+        },
+        { configKey: 'agent_collab.enabled', configValue: values.agentCollabEnabled },
+        {
+          configKey: 'agent_collab.max_rounds',
+          configValue: values.agentCollabMaxRounds,
         },
       ],
     }),
@@ -2595,6 +2608,93 @@ export async function confirmAutoExecRun(runId: number): Promise<AutoExecRunView
   return request(`/api/v1/auto-exec/runs/${runId}/confirm`, {
     method: 'POST',
     body: JSON.stringify({}),
+  })
+}
+
+export interface AgentCollabPolicyView {
+  enabled: boolean
+  maxRounds: number
+  note: string
+}
+
+export interface AgentCollabMessageView {
+  id: number
+  runId: number
+  roundNo: number
+  agentCode: string
+  role: string
+  content: string
+  payload: Record<string, unknown> | null
+  createdAt: string
+}
+
+export interface AgentCollabRunView {
+  id: number
+  status: string
+  question: string
+  productId: number | null
+  sessionId: number | null
+  plan: Record<string, unknown> | null
+  result: Record<string, unknown> | null
+  consensus: Record<string, unknown> | null
+  errorMessage: string | null
+  messages: AgentCollabMessageView[]
+  createdBy: number | null
+  createdAt: string
+}
+
+export async function fetchAgentCollabPolicy(): Promise<AgentCollabPolicyView> {
+  if (USE_MOCK) {
+    await delay(120)
+    return {
+      enabled: true,
+      maxRounds: 4,
+      note: 'mock',
+    }
+  }
+  return request('/api/v1/agent-collab/policy')
+}
+
+export async function createAgentCollabRun(body: {
+  question: string
+  productId?: number
+  sessionId?: number
+}): Promise<AgentCollabRunView> {
+  if (USE_MOCK) {
+    await delay(300)
+    return {
+      id: 1,
+      status: 'completed',
+      question: body.question,
+      productId: body.productId ?? null,
+      sessionId: body.sessionId ?? null,
+      plan: { agents: ['sales_analyst', 'content_advisor'] },
+      result: { content: '协作完成' },
+      consensus: {
+        conflict: true,
+        chosenAction: '复盘近 7 日 GMV',
+        summary: '已消解冲突',
+      },
+      errorMessage: null,
+      messages: [
+        {
+          id: 1,
+          runId: 1,
+          roundNo: 0,
+          agentCode: 'planner',
+          role: 'planner',
+          content: '已规划销售与内容专家',
+          payload: null,
+          createdAt: new Date().toISOString(),
+        },
+      ],
+      createdBy: 1,
+      createdAt: new Date().toISOString(),
+    }
+  }
+  return request('/api/v1/agent-collab/runs', {
+    method: 'POST',
+    body: JSON.stringify(body),
   })
 }
 
