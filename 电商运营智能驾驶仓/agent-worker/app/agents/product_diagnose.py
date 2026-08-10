@@ -9,11 +9,14 @@ from typing import Any
 from app.config import Settings
 from app.llm.client import LlmClient
 from app.tools.nest_client import fetch_product
+from app.agents.structured_validator import to_metric_label
 
 DIAGNOSE_SYSTEM = (
     "你是电商运营诊断助手。只输出一个 JSON 对象，不要 Markdown，不要额外说明。"
     "字段：problem(string), reasons(string[]), suggestions(string[]), "
     "priority(high|medium|low), evidence(array of {metricName,value,comparePeriod,changeDesc})."
+    "硬性要求：metricName 必须用中文业务名（如 转化率、搜索流量、销量），"
+    "禁止 conversionRate/searchTraffic/salesQty 等英文原始字段名。"
 )
 
 
@@ -92,7 +95,7 @@ def _mock_diagnosis(product: dict[str, Any]) -> dict[str, Any]:
             "priority": "high",
             "evidence": [
                 {
-                    "metricName": "metricsMissing",
+                    "metricName": "指标缺失",
                     "value": "true",
                     "comparePeriod": "7d",
                     "changeDesc": "无可用日统计",
@@ -124,16 +127,22 @@ def _mock_diagnosis(product: dict[str, Any]) -> dict[str, Any]:
         "priority": priority,
         "evidence": [
             {
-                "metricName": "conversion_rate",
+                "metricName": "转化率",
                 "value": str(conversion_num),
                 "comparePeriod": "7d",
-                "changeDesc": "mock/llm structured",
+                "changeDesc": "近 7 日转化",
             },
             {
-                "metricName": "sales_qty",
+                "metricName": "搜索流量",
+                "value": str(search_traffic),
+                "comparePeriod": "7d",
+                "changeDesc": "近 7 日搜索流量",
+            },
+            {
+                "metricName": "销量",
                 "value": str(sales_qty),
                 "comparePeriod": "7d",
-                "changeDesc": "mock/llm structured",
+                "changeDesc": "近 7 日销量",
             },
         ],
     }
@@ -179,9 +188,12 @@ def _as_evidence_list(value: Any) -> list[dict[str, str]]:
     for item in value:
         if not isinstance(item, dict):
             continue
+        metric = str(item.get("metricName") or "").strip()
+        if not metric:
+            continue
         rows.append(
             {
-                "metricName": str(item.get("metricName") or ""),
+                "metricName": to_metric_label(metric),
                 "value": str(item.get("value") or ""),
                 "comparePeriod": str(item.get("comparePeriod") or ""),
                 "changeDesc": str(item.get("changeDesc") or ""),

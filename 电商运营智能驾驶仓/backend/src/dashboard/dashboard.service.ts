@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import Redis from 'ioredis';
 import { In, Repository } from 'typeorm';
 import { AgentWorkerClient } from '../common/agent/agent-worker.client';
+import { normalizeEvidenceList } from '../assistant/structured-result';
 import { DiagnosisReport } from '../platform/entities/diagnosis-report.entity';
 import { OrderDailyStat } from '../platform/entities/order-daily-stat.entity';
 import { PlatformConnection } from '../platform/entities/platform-connection.entity';
@@ -196,7 +197,7 @@ export class DashboardService {
             suggestionsJson: asStringList(raw.diagnosis.suggestions),
             priority,
             evidenceJson: Array.isArray(raw.diagnosis.evidence)
-              ? raw.diagnosis.evidence
+              ? normalizeEvidenceList(raw.diagnosis.evidence)
               : null,
             status: 'succeeded',
             createdBy: null,

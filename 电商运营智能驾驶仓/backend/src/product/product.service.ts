@@ -8,6 +8,7 @@ import { ProductDailyStat } from '../platform/entities/product-daily-stat.entity
 import { ProductOperationLog } from '../platform/entities/product-operation-log.entity';
 import { ProductReviewSummary } from '../platform/entities/product-review-summary.entity';
 import { Product } from '../platform/entities/product.entity';
+import { normalizeEvidenceList } from '../assistant/structured-result';
 import { ProductSortBy } from './dto/list-products.query.dto';
 
 export interface ProductListItemView {
@@ -346,9 +347,7 @@ export class ProductService {
               ? latestDiagnosis.suggestionsJson
               : [],
             priority: latestDiagnosis.priority,
-            evidence: Array.isArray(latestDiagnosis.evidenceJson)
-              ? latestDiagnosis.evidenceJson
-              : [],
+            evidence: normalizeEvidenceList(latestDiagnosis.evidenceJson),
             status: latestDiagnosis.status,
             createdAt: latestDiagnosis.createdAt.toISOString(),
           }

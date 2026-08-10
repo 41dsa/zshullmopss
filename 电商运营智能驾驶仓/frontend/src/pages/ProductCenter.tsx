@@ -21,6 +21,11 @@ import {
   type ProductWriteRequestView,
 } from '@/lib/api'
 import { formatCentsToYuan, formatDateTime } from '@/lib/format'
+import {
+  formatEvidenceChangeDesc,
+  formatEvidenceValue,
+  metricLabel,
+} from '@/lib/metric-labels'
 
 type SortBy = 'salesAmount' | 'salesQty' | 'aiScore'
 
@@ -139,13 +144,19 @@ function DiagnosisBody({
         <div>
           <div className="text-[11px] text-[#9ca3af] mb-1">证据</div>
           <ul className="list-disc pl-4 space-y-0.5 text-[#6b7280]">
-            {report.evidence.map((item, index) => (
-              <li key={`${String(item.metricName ?? 'e')}-${index}`}>
-                {String(item.metricName ?? 'metric')}
-                {item.value != null ? ` = ${String(item.value)}` : ''}
-                {item.changeDesc != null ? `（${String(item.changeDesc)}）` : ''}
-              </li>
-            ))}
+            {report.evidence.map((item, index) => {
+              const rawName = String(item.metricName ?? '')
+              const label = metricLabel(rawName)
+              const valueText = formatEvidenceValue(rawName, item.value)
+              const changeText = formatEvidenceChangeDesc(rawName, item.changeDesc)
+              return (
+                <li key={`${label}-${index}`}>
+                  {label}
+                  {valueText ? ` = ${valueText}` : ''}
+                  {changeText ? `（${changeText}）` : ''}
+                </li>
+              )
+            })}
           </ul>
         </div>
       ) : null}

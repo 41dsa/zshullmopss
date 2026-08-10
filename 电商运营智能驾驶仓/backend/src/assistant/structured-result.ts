@@ -23,6 +23,7 @@ const METRIC_LABELS: Record<string, string> = {
   gmv: '成交额（GMV）',
   GMV: '成交额（GMV）',
   salesAmountCent: '销售额',
+  sales_amount_cent: '销售额',
   sales_rows: '销售日数据条数',
   orderCount: '订单量',
   order_count: '订单量',
@@ -31,13 +32,24 @@ const METRIC_LABELS: Record<string, string> = {
   uv: '访客数（UV）',
   pv: '浏览量（PV）',
   searchTraffic: '搜索流量',
+  search_traffic: '搜索流量',
   clickCount: '点击量',
+  click_rate: '点击率',
+  clickRate: '点击率',
   conversion_rate: '转化率',
   conversionRate: '转化率',
   grossProfitCent: '毛利',
   productSalesQty: '销量',
   sales_qty: '销量',
   salesQty: '销量',
+  metricsMissing: '指标缺失',
+  metrics_missing: '指标缺失',
+  trendFlag: '趋势',
+  trend_flag: '趋势',
+  aiScore: 'AI 评分',
+  ai_score: 'AI 评分',
+  priceCent: '价格',
+  price_cent: '价格',
 };
 
 /** 将 metricName 规范为可读中文；已是中文则原样返回 */
@@ -48,6 +60,19 @@ export function toMetricLabel(metricName: string): string {
   // 含中文视为已是业务名
   if (/[\u4e00-\u9fff]/.test(key)) return key;
   return key;
+}
+
+/** 规范化诊断/助手 evidence：metricName 全量换成中文业务名 */
+export function normalizeEvidenceList(
+  raw: unknown,
+): Array<Record<string, unknown>> {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
+    .map((item) => ({
+      ...item,
+      metricName: toMetricLabel(String(item.metricName ?? '')),
+    }));
 }
 
 export interface AssistantStructuredResult {

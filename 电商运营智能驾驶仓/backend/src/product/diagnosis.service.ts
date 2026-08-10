@@ -15,6 +15,7 @@ import { ProductOperationLog } from '../platform/entities/product-operation-log.
 import { Product } from '../platform/entities/product.entity';
 import { AuditLog } from '../task/entities/audit-log.entity';
 import { TaskService } from '../task/task.service';
+import { normalizeEvidenceList } from '../assistant/structured-result';
 
 /** 短时窗复用默认小时数 */
 export const DEFAULT_DIAGNOSIS_REUSE_HOURS = 6;
@@ -347,7 +348,7 @@ export class DiagnosisService {
       running.suggestionsJson = asStringList(raw.diagnosis.suggestions);
       running.priority = normalizePriority(raw.diagnosis.priority);
       running.evidenceJson = Array.isArray(raw.diagnosis.evidence)
-        ? (raw.diagnosis.evidence as Array<Record<string, unknown>>)
+        ? normalizeEvidenceList(raw.diagnosis.evidence)
         : null;
       running.status = 'succeeded';
       const saved = await this.diagnosisRepository.save(running);
@@ -437,7 +438,7 @@ export function toDiagnosisView(report: DiagnosisReport): DiagnosisReportView {
     reasons: Array.isArray(report.reasonJson) ? report.reasonJson : [],
     suggestions: Array.isArray(report.suggestionsJson) ? report.suggestionsJson : [],
     priority: report.priority,
-    evidence: Array.isArray(report.evidenceJson) ? report.evidenceJson : [],
+    evidence: normalizeEvidenceList(report.evidenceJson),
     status: report.status,
     reuseOfReportId: report.reuseOfReportId == null ? null : Number(report.reuseOfReportId),
     createdBy: report.createdBy == null ? null : Number(report.createdBy),

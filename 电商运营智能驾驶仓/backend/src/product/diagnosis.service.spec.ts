@@ -232,7 +232,7 @@ describe('DiagnosisService', () => {
     expect(patched.problem).toBe('人工修正问题');
     expect(patched.suggestions).toEqual(['新建议 A', '新建议 B']);
     expect(patched.reasons).toEqual(['旧原因']);
-    expect(patched.evidence).toEqual([{ metricName: 'conversion_rate', value: 0.02 }]);
+    expect(patched.evidence).toEqual([{ metricName: '转化率', value: 0.02 }]);
     expect(operationLogRepository.save).toHaveBeenCalled();
     expect(auditLogRepository.save).toHaveBeenCalled();
   });

@@ -1,108 +1,9 @@
-import type { AssistantStructuredResult, EvidenceItem } from '@/lib/api'
-import { formatCentsToYuan } from '@/lib/format'
-
-/**
- * 指标编码 → 中文业务名。
- * 前端展示禁止直接露出 gmvCent 等字段名；未知编码再做可读化处理。
- */
-const METRIC_LABELS: Record<string, string> = {
-  gmvCent: '成交额（GMV）',
-  gmv: '成交额（GMV）',
-  GMV: '成交额（GMV）',
-  salesAmountCent: '销售额',
-  sales_rows: '销售日数据条数',
-  orderCount: '订单量',
-  order_count: '订单量',
-  avgOrderValueCent: '客单价',
-  aov: '客单价',
-  uv: '访客数（UV）',
-  pv: '浏览量（PV）',
-  searchTraffic: '搜索流量',
-  clickCount: '点击量',
-  conversion_rate: '转化率',
-  conversionRate: '转化率',
-  grossProfitCent: '毛利',
-  productSalesQty: '销量',
-  salesQty: '销量',
-}
-
-/** 金额类指标：数值按「分」存储，展示为元 */
-const CENT_METRICS = new Set([
-  'gmvCent',
-  'gmv',
-  'GMV',
-  'salesAmountCent',
-  'avgOrderValueCent',
-  'aov',
-  'grossProfitCent',
-])
-
-function metricLabel(metricName: string): string {
-  const key = metricName.trim()
-  if (METRIC_LABELS[key]) return METRIC_LABELS[key]
-  // camelCase / snake_case → 尽量可读；仍未知则原样但去掉明显技术后缀
-  if (/^[a-z][a-zA-Z0-9_]*$/.test(key)) {
-    const withoutCent = key.replace(/Cent$/i, '').replace(/_cent$/i, '')
-    return withoutCent
-      .replace(/_/g, ' ')
-      .replace(/([a-z])([A-Z])/g, '$1 $2')
-      .replace(/\b\w/g, (ch) => ch.toUpperCase())
-  }
-  return key
-}
-
-function formatEvidenceValue(item: EvidenceItem): string {
-  const name = item.metricName.trim()
-  const raw = String(item.value ?? '').trim()
-  if (!raw) return '—'
-
-  // 转化率：0.028 → 2.80%
-  if (
-    name === 'conversion_rate' ||
-    name === 'conversionRate' ||
-    name.includes('转化率')
-  ) {
-    const num = Number(raw)
-    if (Number.isFinite(num) && Math.abs(num) <= 1) {
-      return `${(num * 100).toFixed(2)}%`
-    }
-  }
-
-  if (CENT_METRICS.has(name) || /Cent$/i.test(name) || name.includes('客单价') || name.includes('成交额') || name.includes('GMV') || name.includes('毛利') || name.includes('销售额')) {
-    const num = Number(raw)
-    if (Number.isFinite(num) && Number.isInteger(num) && Math.abs(num) >= 100) {
-      return formatCentsToYuan(num)
-    }
-  }
-
-  // 纯数字千分位
-  const num = Number(raw)
-  if (Number.isFinite(num) && /^-?\d+(\.\d+)?$/.test(raw)) {
-    return num.toLocaleString('zh-CN')
-  }
-  return raw
-}
-
-/** 说明里若含「分」金额（如 2305000→1285000），金额类指标转为元展示 */
-function formatChangeDesc(item: EvidenceItem): string {
-  const desc = (item.changeDesc || '').trim()
-  if (!desc) return ''
-  const name = item.metricName.trim()
-  const isMoney =
-    CENT_METRICS.has(name) ||
-    /Cent$/i.test(name) ||
-    name.includes('客单价') ||
-    name.includes('成交额') ||
-    name.includes('GMV') ||
-    name.includes('毛利') ||
-    name.includes('销售额')
-  if (!isMoney) return desc
-  return desc.replace(/(\d{4,})/g, (match) => {
-    const num = Number(match)
-    if (!Number.isFinite(num) || !Number.isInteger(num)) return match
-    return formatCentsToYuan(num)
-  })
-}
+import type { AssistantStructuredResult } from '@/lib/api'
+import {
+  formatEvidenceChangeDesc,
+  formatEvidenceValue,
+  metricLabel,
+} from '@/lib/metric-labels'
 
 /**
  * 助手结构化结论卡片：分层展示结论 / 影响 / 原因 / 建议 / 数据依据。
@@ -208,11 +109,11 @@ export default function AssistantStructuredCard({
                       {metricLabel(item.metricName)}
                     </td>
                     <td className="px-2.5 py-1.5 text-[#111827] tabular-nums">
-                      {formatEvidenceValue(item)}
+                      {formatEvidenceValue(item.metricName, item.value)}
                     </td>
                     <td className="px-2.5 py-1.5 text-[#6b7280]">{item.comparePeriod || '—'}</td>
                     <td className="px-2.5 py-1.5 text-[#6b7280]">
-                      {formatChangeDesc(item) || '—'}
+                      {formatEvidenceChangeDesc(item.metricName, item.changeDesc) || '—'}
                     </td>
                   </tr>
                 ))}
