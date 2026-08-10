@@ -31,6 +31,21 @@ function formatSyncTime(iso: string | null): string {
   return date.toLocaleString('zh-CN', { hour12: false })
 }
 
+function syncJobStatusLabel(status: string): string {
+  const map: Record<string, string> = {
+    pending: '排队中',
+    running: '进行中',
+    success: '已完成',
+    failed: '失败',
+  }
+  return map[status] ?? status
+}
+
+function formatSyncJobLine(job: PlatformSyncJobView): string {
+  const title = job.title?.trim() || '平台数据同步'
+  return `#${job.jobId} ${title} · ${syncJobStatusLabel(job.status)}`
+}
+
 type SettingsTab = 'platform' | 'members' | 'ai' | 'audit'
 
 const ALL_ROLES: { code: RoleCode; label: string }[] = [
@@ -387,6 +402,13 @@ export default function Settings() {
       let latest: PlatformSyncJobView = {
         jobId: started.jobId,
         status: started.status,
+        jobType: 'full',
+        title: `${platformLabel(connection.platformCode)}${
+          connection.storeName ? `「${connection.storeName}」` : ''
+        }全量同步`,
+        connectionId: connection.id,
+        platformCode: connection.platformCode,
+        storeName: connection.storeName,
       }
       setSyncJob(latest)
 
@@ -611,11 +633,9 @@ export default function Settings() {
                   </div>
                 </div>
                 {syncJob ? (
-                  <div className="text-[12px] text-[#374151] flex justify-between">
-                    <span>当前任务</span>
-                    <span className="font-mono">
-                      #{syncJob.jobId} · {syncJob.status}
-                    </span>
+                  <div className="text-[12px] text-[#374151] flex justify-between gap-3">
+                    <span className="shrink-0">当前任务</span>
+                    <span className="text-right">{formatSyncJobLine(syncJob)}</span>
                   </div>
                 ) : null}
                 {connection?.lastErrorMessage ? (

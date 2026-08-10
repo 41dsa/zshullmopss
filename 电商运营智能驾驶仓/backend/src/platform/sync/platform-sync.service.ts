@@ -20,6 +20,10 @@ export interface SyncJobView {
   jobId: number;
   status: string;
   jobType?: string;
+  title?: string;
+  connectionId?: number;
+  platformCode?: string | null;
+  storeName?: string | null;
   startedAt?: string | null;
   finishedAt?: string | null;
   errorMessage?: string | null;
@@ -81,10 +85,26 @@ export class PlatformSyncService {
     if (!job) {
       throw new NotFoundException('同步任务不存在');
     }
+    const connection = await this.connectionRepository.findOne({
+      where: { id: job.connectionId },
+    });
+    return this.toJobView(job, connection);
+  }
+
+  private toJobView(
+    job: PlatformSyncJob,
+    connection: PlatformConnection | null,
+  ): SyncJobView {
+    const platformCode = connection?.platformCode ?? null;
+    const storeName = connection?.storeName ?? null;
     return {
       jobId: Number(job.id),
       status: job.status,
       jobType: job.jobType,
+      title: buildSyncJobTitle(job.jobType, platformCode, storeName),
+      connectionId: Number(job.connectionId),
+      platformCode,
+      storeName,
       startedAt: job.startedAt ? job.startedAt.toISOString() : null,
       finishedAt: job.finishedAt ? job.finishedAt.toISOString() : null,
       errorMessage: job.errorMessage,
@@ -249,4 +269,24 @@ export class PlatformSyncService {
     }
     await this.redis.connect();
   }
+}
+
+const PLATFORM_TITLE_LABELS: Record<string, string> = {
+  douyin: '抖音',
+  pinduoduo: '拼多多',
+  xiaohongshu: '小红书',
+};
+
+function buildSyncJobTitle(
+  jobType: string,
+  platformCode: string | null,
+  storeName: string | null,
+): string {
+  const platform =
+    platformCode && PLATFORM_TITLE_LABELS[platformCode]
+      ? PLATFORM_TITLE_LABELS[platformCode]
+      : platformCode || '平台';
+  const store = storeName?.trim() ? `「${storeName.trim()}」` : '';
+  const typeLabel = jobType === 'incremental' ? '增量同步' : '全量同步';
+  return `${platform}${store}${typeLabel}`;
 }

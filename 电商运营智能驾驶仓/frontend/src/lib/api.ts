@@ -415,6 +415,10 @@ export interface PlatformSyncJobView {
   jobId: number
   status: string
   jobType?: string
+  title?: string
+  connectionId?: number
+  platformCode?: string | null
+  storeName?: string | null
   startedAt?: string | null
   finishedAt?: string | null
   errorMessage?: string | null
@@ -1819,6 +1823,10 @@ export async function fetchPlatformSyncJob(jobId: number): Promise<PlatformSyncJ
       jobId,
       status: 'success',
       jobType: 'full',
+      title: '抖音「驾驶舱官方旗舰店」全量同步',
+      connectionId: 1,
+      platformCode: 'douyin',
+      storeName: '驾驶舱官方旗舰店',
       startedAt: new Date().toISOString(),
       finishedAt: new Date().toISOString(),
       errorMessage: null,
