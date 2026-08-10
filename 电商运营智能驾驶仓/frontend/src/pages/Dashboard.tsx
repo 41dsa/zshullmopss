@@ -7,8 +7,10 @@ import {
 import {
   fetchDashboardOverview,
   fetchDiagnosisHighlights,
+  fetchTodayTasks,
   type DashboardOverviewView,
   type DiagnosisHighlightView,
+  type OpsTaskView,
 } from '@/lib/api'
 import { formatCentsToYuan, formatChangeRate, formatDateTime, formatPercent } from '@/lib/format'
 
@@ -99,18 +101,46 @@ function buildKpis(overview: DashboardOverviewView | null, loading: boolean): Kp
   ]
 }
 
-const tasks = [
-  { id: 1, text: '审核 12 个商品的 AI 生成详情文案', priority: '高', due: '今天', done: false },
-  { id: 2, text: '复盘抖音闪购定价策略', priority: '高', due: '今天', done: false },
-  { id: 3, text: '确认补货订单 — SKU-3301', priority: '中', due: '明天', done: true },
-  { id: 4, text: '更新小红书店铺运费模板', priority: '中', due: '8月12日', done: false },
-  { id: 5, text: '查看 AI 活动效果报告', priority: '低', due: '8月13日', done: true },
-]
-
 const priorityColors: Record<string, string> = {
-  '高': '#dc2626',
-  '中': '#f59e0b',
-  '低': '#6b7280',
+  high: '#dc2626',
+  medium: '#f59e0b',
+  low: '#6b7280',
+}
+
+const priorityLabels: Record<string, string> = {
+  high: '高',
+  medium: '中',
+  low: '低',
+}
+
+function formatTaskDueLabel(dueAt: string | null): string {
+  if (!dueAt) return '未设截止'
+  const due = new Date(dueAt)
+  const todayKey = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+  const dueKey = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(due)
+  if (dueKey < todayKey) return '已逾期'
+  if (dueKey === todayKey) return '今天'
+  return formatDateTime(dueAt)
+}
+
+function taskProgress(task: OpsTaskView): { done: number; total: number } {
+  if (task.steps.length > 0) {
+    return {
+      done: task.steps.filter((step) => step.isDone).length,
+      total: task.steps.length,
+    }
+  }
+  return { done: task.status === 'done' ? 1 : 0, total: 1 }
 }
 
 function KPICard({ label, value, change, positive, sub, color, bg }: KpiCardView) {
@@ -133,7 +163,9 @@ function KPICard({ label, value, change, positive, sub, color, bg }: KpiCardView
 
 export default function Dashboard() {
   const navigate = useNavigate()
-  const [taskList, setTaskList] = useState(tasks)
+  const [taskList, setTaskList] = useState<OpsTaskView[]>([])
+  const [tasksLoading, setTasksLoading] = useState(true)
+  const [tasksError, setTasksError] = useState('')
   const [overview, setOverview] = useState<DashboardOverviewView | null>(null)
   const [overviewLoading, setOverviewLoading] = useState(true)
   const [overviewError, setOverviewError] = useState('')
@@ -190,15 +222,47 @@ export default function Dashboard() {
     void loadHighlights(false)
   }, [])
 
+  useEffect(() => {
+    let cancelled = false
+    async function loadTasks() {
+      setTasksLoading(true)
+      setTasksError('')
+      try {
+        const result = await fetchTodayTasks()
+        if (!cancelled) setTaskList(result.list)
+      } catch (error) {
+        if (!cancelled) {
+          setTaskList([])
+          setTasksError(error instanceof Error ? error.message : '加载今日任务失败')
+        }
+      } finally {
+        if (!cancelled) setTasksLoading(false)
+      }
+    }
+    void loadTasks()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   const kpis = buildKpis(overview, overviewLoading)
   const latestHighlightAt = highlights[0]?.createdAt
-
-  const toggleTask = (id: number) => {
-    setTaskList(prev => prev.map(t => t.id === id ? { ...t, done: !t.done } : t))
-  }
+  const taskStepTotals = taskList.reduce(
+    (acc, task) => {
+      const progress = taskProgress(task)
+      acc.done += progress.done
+      acc.total += progress.total
+      return acc
+    },
+    { done: 0, total: 0 },
+  )
 
   const openDiagnosisDetail = (item: DiagnosisHighlightView) => {
     navigate(`/products?productId=${item.productId}&reportId=${item.reportId}`)
+  }
+
+  const openTaskDetail = (taskId: number) => {
+    navigate(`/tasks?taskId=${taskId}`)
   }
 
   return (
@@ -350,36 +414,61 @@ export default function Dashboard() {
             <button onClick={() => navigate('/tasks')} className="text-[11px] font-medium text-[#2563eb] hover:underline">查看任务中心</button>
           </div>
           <div className="space-y-2">
-            {taskList.map(task => (
-              <div
-                key={task.id}
-                onClick={() => toggleTask(task.id)}
-                className={`flex items-start gap-2.5 p-2.5 rounded-lg cursor-pointer transition-colors hover:bg-[#f8f9fa] ${task.done ? 'opacity-50' : ''}`}
-              >
-                <div className={`mt-0.5 w-4 h-4 rounded border-2 shrink-0 flex items-center justify-center transition-colors ${task.done ? 'bg-[#2563eb] border-[#2563eb]' : 'border-[#d1d5db]'}`}>
-                  {task.done && (
-                    <svg width="9" height="7" viewBox="0 0 9 7" fill="none">
-                      <path d="M1 3.5L3.5 6L8 1" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-                    </svg>
-                  )}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className={`text-[12px] leading-snug ${task.done ? 'line-through text-[#9ca3af]' : 'text-[#374151]'}`}>
-                    {task.text}
-                  </p>
-                  <div className="flex items-center gap-2 mt-1">
-                    <span className="text-[10px]" style={{ color: priorityColors[task.priority] }}>● {task.priority}</span>
-                    <span className="text-[10px] text-[#9ca3af]">{task.due}</span>
-                  </div>
-                </div>
+            {tasksLoading ? (
+              <div className="text-[12px] text-[#9ca3af] py-6 text-center">加载今日任务…</div>
+            ) : tasksError ? (
+              <div className="text-[12px] text-[#dc2626] py-4">{tasksError}</div>
+            ) : taskList.length === 0 ? (
+              <div className="text-[12px] text-[#6b7280] py-6 text-center border border-dashed border-[#e5e7eb] rounded-lg">
+                暂无今日待办（老板角色为空；或尚未创建任务种子）
               </div>
-            ))}
+            ) : (
+              taskList.map((task) => {
+                const progress = taskProgress(task)
+                const done = progress.total > 0 && progress.done === progress.total
+                const priorityLabel = priorityLabels[task.priority] ?? task.priority
+                return (
+                  <div
+                    key={task.id}
+                    onClick={() => openTaskDetail(task.id)}
+                    className={`flex items-start gap-2.5 p-2.5 rounded-lg cursor-pointer transition-colors hover:bg-[#f8f9fa] ${done ? 'opacity-50' : ''}`}
+                  >
+                    <div className={`mt-0.5 w-4 h-4 rounded border-2 shrink-0 flex items-center justify-center transition-colors ${done ? 'bg-[#2563eb] border-[#2563eb]' : 'border-[#d1d5db]'}`}>
+                      {done && (
+                        <svg width="9" height="7" viewBox="0 0 9 7" fill="none">
+                          <path d="M1 3.5L3.5 6L8 1" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                        </svg>
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className={`text-[12px] leading-snug ${done ? 'line-through text-[#9ca3af]' : 'text-[#374151]'}`}>
+                        {task.title}
+                      </p>
+                      <div className="flex items-center gap-2 mt-1">
+                        <span className="text-[10px]" style={{ color: priorityColors[task.priority] ?? '#6b7280' }}>
+                          ● {priorityLabel}
+                        </span>
+                        <span className="text-[10px] text-[#9ca3af]">{formatTaskDueLabel(task.dueAt)}</span>
+                        <span className="text-[10px] text-[#9ca3af]">步骤 {progress.done}/{progress.total}</span>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })
+            )}
           </div>
           <div className="mt-3 pt-3 border-t border-[#f3f4f6]">
             <div className="flex items-center justify-between text-[11px] text-[#9ca3af]">
-              <span>已完成 {taskList.filter(t => t.done).length}/{taskList.length}</span>
+              <span>
+                步骤进度 {taskStepTotals.done}/{taskStepTotals.total || 0}
+              </span>
               <div className="flex-1 mx-3 h-1 bg-[#f3f4f6] rounded-full overflow-hidden">
-                <div className="h-full bg-[#2563eb] rounded-full transition-all" style={{ width: `${(taskList.filter(t => t.done).length / taskList.length) * 100}%` }}/>
+                <div
+                  className="h-full bg-[#2563eb] rounded-full transition-all"
+                  style={{
+                    width: `${taskStepTotals.total === 0 ? 0 : (taskStepTotals.done / taskStepTotals.total) * 100}%`,
+                  }}
+                />
               </div>
             </div>
           </div>

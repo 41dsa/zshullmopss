@@ -5,6 +5,7 @@ import { OrderDailyStat } from '../platform/entities/order-daily-stat.entity';
 import { PlatformConnection } from '../platform/entities/platform-connection.entity';
 import { Product } from '../platform/entities/product.entity';
 import { SalesDailyStat } from '../platform/entities/sales-daily-stat.entity';
+import { TaskModule } from '../task/task.module';
 import { DashboardController } from './dashboard.controller';
 import { DashboardService } from './dashboard.service';
 
@@ -17,6 +18,7 @@ import { DashboardService } from './dashboard.service';
       DiagnosisReport,
       Product,
     ]),
+    TaskModule,
   ],
   controllers: [DashboardController],
   providers: [DashboardService],

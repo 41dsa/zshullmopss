@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { fetchTodayTasks, USE_MOCK, type OpsTaskView } from '@/lib/api'
 
 type Status = 'todo' | 'inprogress' | 'review' | 'done'
 
@@ -39,9 +41,70 @@ const avatarColors: Record<string, string> = {
   '张': 'from-[#f59e0b] to-[#dc2626]',
 }
 
+function mapApiStatus(status: string): Status {
+  if (status === 'in_progress') return 'inprogress'
+  if (status === 'pending_review') return 'review'
+  if (status === 'done') return 'done'
+  return 'todo'
+}
+
+function mapApiPriority(priority: string): '高' | '中' | '低' {
+  if (priority === 'high') return '高'
+  if (priority === 'low') return '低'
+  return '中'
+}
+
+function mapApiTask(task: OpsTaskView): Task {
+  return {
+    id: task.id,
+    title: task.title,
+    desc: task.description ?? '',
+    priority: mapApiPriority(task.priority),
+    assignee: task.assigneeId == null ? '—' : String(task.assigneeId),
+    dueDate: task.dueAt ? new Date(task.dueAt).toLocaleString('zh-CN') : '未设截止',
+    status: mapApiStatus(task.status),
+    aiGenerated: task.source !== 'manual',
+    tags: [task.source],
+  }
+}
+
 export default function TaskCenter() {
-  const [tasks, setTasks] = useState<Task[]>(initialTasks)
+  const [searchParams] = useSearchParams()
+  const focusTaskId = Number(searchParams.get('taskId') || 0) || null
+  const [tasks, setTasks] = useState<Task[]>(USE_MOCK ? initialTasks : [])
   const [dragId, setDragId] = useState<number | null>(null)
+  const [loading, setLoading] = useState(!USE_MOCK)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (USE_MOCK) return
+    let cancelled = false
+    async function load() {
+      setLoading(true)
+      setError('')
+      try {
+        const result = await fetchTodayTasks()
+        if (!cancelled) setTasks(result.list.map(mapApiTask))
+      } catch (err) {
+        if (!cancelled) {
+          setTasks([])
+          setError(err instanceof Error ? err.message : '加载任务失败')
+        }
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+    void load()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!focusTaskId) return
+    const el = document.getElementById(`task-card-${focusTaskId}`)
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [focusTaskId, tasks])
 
   const moveTask = (id: number, status: Status) => {
     setTasks(prev => prev.map(t => t.id === id ? { ...t, status } : t))
@@ -62,6 +125,9 @@ export default function TaskCenter() {
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M5 1l.9 1.8L8.5 3.5 6.9 5l.4 2.5L5 6.5 2.7 7.5 3.1 5 1.5 3.5l2.6-.7L5 1z" fill="#7c3aed"/></svg>
             {tasks.filter(t => t.aiGenerated).length} 个 AI 生成任务
           </div>
+          {!USE_MOCK ? (
+            <span className="text-[11px] text-[#9ca3af]">当前为今日任务数据（与首页同源）</span>
+          ) : null}
         </div>
         <div className="flex items-center gap-2">
           <button className="flex items-center gap-1.5 text-[12px] font-medium text-[#7c3aed] px-3 py-1.5 border border-[#7c3aed]/30 bg-[#f5f3ff] rounded-md hover:bg-[#ede9fe] transition-colors">
@@ -73,6 +139,13 @@ export default function TaskCenter() {
           </button>
         </div>
       </div>
+
+      {loading ? (
+        <div className="text-[12px] text-[#9ca3af] py-8 text-center">加载任务…</div>
+      ) : null}
+      {error ? (
+        <div className="text-[12px] text-[#dc2626] bg-[#fff1f2] border border-[#fecaca] rounded-lg px-3 py-2">{error}</div>
+      ) : null}
 
       {/* Kanban */}
       <div className="grid grid-cols-4 gap-3">
@@ -100,11 +173,16 @@ export default function TaskCenter() {
               <div className="space-y-2">
                 {colTasks.map(task => (
                   <div
+                    id={`task-card-${task.id}`}
                     key={task.id}
                     draggable
                     onDragStart={() => setDragId(task.id)}
                     className={`bg-white border rounded-lg p-3 cursor-grab active:cursor-grabbing hover:shadow-sm transition-all ${
-                      col.id === 'review' ? 'border-[#fde68a]' : 'border-[#e5e7eb]'
+                      focusTaskId === task.id
+                        ? 'border-[#2563eb] ring-2 ring-[#bfdbfe]'
+                        : col.id === 'review'
+                          ? 'border-[#fde68a]'
+                          : 'border-[#e5e7eb]'
                     }`}
                   >
                     {/* Top row */}

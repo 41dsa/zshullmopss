@@ -38,3 +38,73 @@ INSERT INTO ai_config (config_key, config_value, description, updated_by) VALUES
   ('llm.model', 'gpt-compatible', '默认模型标识', 1),
   ('llm.temperature', '0.3', '生成温度', 1)
 ON CONFLICT DO NOTHING;
+
+-- 今日任务演示数据（可重复执行：按标题去重）
+INSERT INTO ops_task (
+  title, description, source, priority, status, assignee_id, creator_id,
+  due_at, progress_percent
+)
+SELECT * FROM (VALUES
+  (
+    '审核 12 个商品的 AI 生成详情文案',
+    '内容中心已生成标题与详情，待运营确认后发布。',
+    'ai_suggestion',
+    'high',
+    'todo',
+    3::bigint,
+    2::bigint,
+    ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date + TIME '18:00') AT TIME ZONE 'Asia/Shanghai',
+    0::smallint
+  ),
+  (
+    '复盘抖音闪购定价策略',
+    '对照竞品价差，输出调价建议并提交主管。',
+    'manual',
+    'high',
+    'in_progress',
+    3::bigint,
+    2::bigint,
+    ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date + TIME '20:00') AT TIME ZONE 'Asia/Shanghai',
+    40::smallint
+  ),
+  (
+    '确认补货订单 — SKU-3301',
+    '向供应商确认 300 件到仓时间。',
+    'ai_auto',
+    'medium',
+    'todo',
+    2::bigint,
+    2::bigint,
+    ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date + TIME '16:00') AT TIME ZONE 'Asia/Shanghai',
+    10::smallint
+  ),
+  (
+    '更新小红书店铺运费模板',
+    '非今日截止，用于验证今日列表过滤。',
+    'manual',
+    'medium',
+    'todo',
+    3::bigint,
+    2::bigint,
+    ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date + INTERVAL '2 day' + TIME '12:00') AT TIME ZONE 'Asia/Shanghai',
+    0::smallint
+  )
+) AS v(title, description, source, priority, status, assignee_id, creator_id, due_at, progress_percent)
+WHERE NOT EXISTS (
+  SELECT 1 FROM ops_task t WHERE t.title = v.title
+);
+
+INSERT INTO ops_task_step (task_id, step_order, step_content, is_done)
+SELECT t.id, s.step_order, s.step_content, s.is_done
+FROM ops_task t
+JOIN (VALUES
+  ('审核 12 个商品的 AI 生成详情文案', 1, '抽检 3 条文案质量', false),
+  ('审核 12 个商品的 AI 生成详情文案', 2, '标记可发布清单', false),
+  ('复盘抖音闪购定价策略', 1, '导出近 7 日价差', true),
+  ('复盘抖音闪购定价策略', 2, '提交调价建议', false),
+  ('确认补货订单 — SKU-3301', 1, '联系供应商确认交期', false)
+) AS s(title, step_order, step_content, is_done)
+  ON t.title = s.title
+WHERE NOT EXISTS (
+  SELECT 1 FROM ops_task_step st WHERE st.task_id = t.id AND st.step_order = s.step_order
+);

@@ -488,6 +488,77 @@ export async function fetchDashboardOverview(
   )
 }
 
+export interface OpsTaskStepView {
+  id: number
+  taskId: number
+  stepOrder: number
+  stepContent: string
+  isDone: boolean
+}
+
+export interface OpsTaskView {
+  id: number
+  title: string
+  description: string | null
+  source: string
+  priority: string
+  status: string
+  assigneeId: number | null
+  dueAt: string | null
+  progressPercent: number
+  productId: number | null
+  diagnosisReportId: number | null
+  aiSessionId: number | null
+  steps: OpsTaskStepView[]
+}
+
+const MOCK_TODAY_TASKS: OpsTaskView[] = [
+  {
+    id: 1,
+    title: '审核 12 个商品的 AI 生成详情文案',
+    description: '内容中心已生成标题与详情，待运营确认后发布。',
+    source: 'ai_suggestion',
+    priority: 'high',
+    status: 'todo',
+    assigneeId: 3,
+    dueAt: new Date().toISOString(),
+    progressPercent: 0,
+    productId: null,
+    diagnosisReportId: null,
+    aiSessionId: null,
+    steps: [
+      { id: 1, taskId: 1, stepOrder: 1, stepContent: '抽检 3 条文案质量', isDone: false },
+      { id: 2, taskId: 1, stepOrder: 2, stepContent: '标记可发布清单', isDone: false },
+    ],
+  },
+  {
+    id: 2,
+    title: '复盘抖音闪购定价策略',
+    description: '对照竞品价差，输出调价建议并提交主管。',
+    source: 'manual',
+    priority: 'high',
+    status: 'in_progress',
+    assigneeId: 3,
+    dueAt: new Date().toISOString(),
+    progressPercent: 40,
+    productId: null,
+    diagnosisReportId: null,
+    aiSessionId: null,
+    steps: [
+      { id: 3, taskId: 2, stepOrder: 1, stepContent: '导出近 7 日价差', isDone: true },
+      { id: 4, taskId: 2, stepOrder: 2, stepContent: '提交调价建议', isDone: false },
+    ],
+  },
+]
+
+export async function fetchTodayTasks(): Promise<{ list: OpsTaskView[] }> {
+  if (USE_MOCK) {
+    await delay(200)
+    return { list: MOCK_TODAY_TASKS }
+  }
+  return request<{ list: OpsTaskView[] }>('/api/v1/dashboard/today-tasks')
+}
+
 export async function fetchProductData(productId: number): Promise<ProductDataView> {
   if (USE_MOCK) {
     await delay(200)
