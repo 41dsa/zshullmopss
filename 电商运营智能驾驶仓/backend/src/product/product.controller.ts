@@ -1,12 +1,30 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Query } from '@nestjs/common';
 import { Public } from '../common/auth/public.decorator';
+import { Roles } from '../common/auth/roles.decorator';
+import { ListProductsQueryDto } from './dto/list-products.query.dto';
+import { ProductService } from './product.service';
 
-/** Product 模块占位控制器；业务接口在后续功能任务中实现 */
-@Controller('product')
+@Controller('products')
 export class ProductController {
+  constructor(private readonly productService: ProductService) {}
+
   @Public()
   @Get('_meta')
   meta() {
-    return { module: 'product', status: 'scaffold' };
+    return { module: 'products', status: 'ready' };
+  }
+
+  @Get()
+  @Roles('operator', 'ops_lead', 'boss', 'admin')
+  list(@Query() query: ListProductsQueryDto) {
+    return this.productService.listProducts({
+      keyword: query.keyword,
+      sortBy: query.sortBy ?? 'salesAmount',
+      order: query.order ?? 'desc',
+      startDate: query.startDate,
+      endDate: query.endDate,
+      page: query.page ?? 1,
+      pageSize: query.pageSize ?? 20,
+    });
   }
 }

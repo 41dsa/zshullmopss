@@ -14,18 +14,21 @@ const MOCK_PRODUCTS = [
     productName: '模拟商品·智能保温杯',
     categoryName: '日用百货',
     priceCent: 8900,
+    aiScore: 45,
   },
   {
     externalProductId: 'MOCK-1002',
     productName: '模拟商品·无线蓝牙耳机',
     categoryName: '数码配件',
     priceCent: 15900,
+    aiScore: 72,
   },
   {
     externalProductId: 'MOCK-1003',
     productName: '模拟商品·轻薄羽绒服',
     categoryName: '服饰鞋包',
     priceCent: 29900,
+    aiScore: 88,
   },
 ] as const;
 
@@ -105,7 +108,7 @@ export class MockPlatformAdapter implements PlatformAdapter {
           productName: item.productName,
           categoryName: item.categoryName,
           priceCent: String(item.priceCent),
-          aiScore: null,
+          aiScore: String(item.aiScore),
           status: 'on_sale',
           rawJson: { source: 'mock-adapter', jobType },
           updatedAt: now,

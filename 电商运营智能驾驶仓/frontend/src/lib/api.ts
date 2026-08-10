@@ -806,6 +806,110 @@ export async function markNotificationRead(notificationId: number): Promise<{ su
   })
 }
 
+export interface ProductListItemView {
+  id: number
+  externalProductId: string
+  productName: string
+  categoryName: string | null
+  salesAmount: number
+  salesQty: number
+  conversionRate: number | null
+  trendFlag: string | null
+  aiScore: number | null
+  price: number | null
+  status: string
+}
+
+export async function fetchProducts(params?: {
+  keyword?: string
+  sortBy?: 'salesAmount' | 'salesQty' | 'aiScore'
+  order?: 'asc' | 'desc'
+  startDate?: string
+  endDate?: string
+  page?: number
+  pageSize?: number
+}): Promise<{ list: ProductListItemView[]; total: number; dataUpdatedAt: string | null }> {
+  const page = params?.page ?? 1
+  const pageSize = params?.pageSize ?? 50
+  if (USE_MOCK) {
+    await delay(200)
+    let list: ProductListItemView[] = [
+      {
+        id: 3,
+        externalProductId: 'MOCK-1003',
+        productName: '模拟商品·轻薄羽绒服',
+        categoryName: '服饰鞋包',
+        salesAmount: 6488300,
+        salesQty: 217,
+        conversionRate: 0.041,
+        trendFlag: 'up',
+        aiScore: 88,
+        price: 29900,
+        status: 'on_sale',
+      },
+      {
+        id: 2,
+        externalProductId: 'MOCK-1002',
+        productName: '模拟商品·无线蓝牙耳机',
+        categoryName: '数码配件',
+        salesAmount: 3450300,
+        salesQty: 217,
+        conversionRate: 0.035,
+        trendFlag: 'flat',
+        aiScore: 72,
+        price: 15900,
+        status: 'on_sale',
+      },
+      {
+        id: 1,
+        externalProductId: 'MOCK-1001',
+        productName: '模拟商品·智能保温杯',
+        categoryName: '日用百货',
+        salesAmount: 1931300,
+        salesQty: 217,
+        conversionRate: 0.028,
+        trendFlag: 'down',
+        aiScore: 45,
+        price: 8900,
+        status: 'on_sale',
+      },
+    ]
+    const keyword = params?.keyword?.trim().toLowerCase()
+    if (keyword) {
+      list = list.filter(
+        (item) =>
+          item.productName.toLowerCase().includes(keyword) ||
+          item.externalProductId.toLowerCase().includes(keyword) ||
+          (item.categoryName ?? '').toLowerCase().includes(keyword),
+      )
+    }
+    const sortBy = params?.sortBy ?? 'salesAmount'
+    const order = params?.order ?? 'desc'
+    list = [...list].sort((a, b) => {
+      const av = a[sortBy] ?? -1
+      const bv = b[sortBy] ?? -1
+      return order === 'asc' ? Number(av) - Number(bv) : Number(bv) - Number(av)
+    })
+    return {
+      list: list.slice((page - 1) * pageSize, page * pageSize),
+      total: list.length,
+      dataUpdatedAt: new Date().toISOString(),
+    }
+  }
+  const search = new URLSearchParams({
+    page: String(page),
+    pageSize: String(pageSize),
+  })
+  if (params?.keyword?.trim()) search.set('keyword', params.keyword.trim())
+  if (params?.sortBy) search.set('sortBy', params.sortBy)
+  if (params?.order) search.set('order', params.order)
+  if (params?.startDate) search.set('startDate', params.startDate)
+  if (params?.endDate) search.set('endDate', params.endDate)
+  return request<{ list: ProductListItemView[]; total: number; dataUpdatedAt: string | null }>(
+    `/api/v1/products?${search.toString()}`,
+  )
+}
+
 export async function fetchProductData(productId: number): Promise<ProductDataView> {
   if (USE_MOCK) {
     await delay(200)
