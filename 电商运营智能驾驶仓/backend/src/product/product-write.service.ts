@@ -17,11 +17,18 @@ import {
   PlatformWriteActionType,
   PlatformWriteSnapshot,
 } from '../platform/adapters/platform-write.adapter';
+import { CompetitorSnapshot } from '../platform/entities/competitor-snapshot.entity';
 import { ProductOperationLog } from '../platform/entities/product-operation-log.entity';
 import { ProductWriteRequest } from '../platform/entities/product-write-request.entity';
 import { Product } from '../platform/entities/product.entity';
 import { SettingsService } from '../settings/settings.service';
 import { AuditLog } from '../task/entities/audit-log.entity';
+import {
+  applyPricingStrategy,
+  isPricingStrategy,
+  PricingResolveResult,
+  PricingStrategy,
+} from './pricing-strategy.util';
 
 export interface ProductWriteRequestView {
   id: number;
@@ -46,6 +53,8 @@ export interface ProductWritePolicyView {
   allowConnectionIds: string[] | '*';
   envKillSwitch: boolean;
   canApply: boolean;
+  priceFloorCent: number | null;
+  priceCeilingCent: number | null;
   note: string;
 }
 
@@ -62,6 +71,8 @@ export class ProductWriteService {
     private readonly operationLogRepository: Repository<ProductOperationLog>,
     @InjectRepository(AuditLog)
     private readonly auditLogRepository: Repository<AuditLog>,
+    @InjectRepository(CompetitorSnapshot)
+    private readonly competitorRepository: Repository<CompetitorSnapshot>,
     private readonly settingsService: SettingsService,
     private readonly writeAdapter: MockPlatformWriteAdapter,
   ) {}
@@ -74,6 +85,8 @@ export class ProductWriteService {
       allowConnectionIds: policy.allowConnectionIds,
       envKillSwitch: policy.envKillSwitch,
       canApply: policy.enabled && !policy.envKillSwitch,
+      priceFloorCent: policy.priceFloorCent,
+      priceCeilingCent: policy.priceCeilingCent,
       note: '当前为 Mock 本地镜像写，不会调用真实平台发布接口',
     };
   }
@@ -101,15 +114,38 @@ export class ProductWriteService {
       actionType: PlatformWriteActionType;
       proposedValue?: string;
       contentItemId?: number;
+      pricingStrategy?: string;
     },
   ): Promise<ProductWriteRequestView> {
     const product = await this.requireProduct(productId);
     const actionType = body.actionType;
     await this.assertActionAllowed(actionType, product.connectionId, { forApply: false });
 
-    const proposedValue = await this.resolveProposedValue(productId, body);
     const beforeSnap = toSnapshot(product);
-    const afterSnap = projectAfter(beforeSnap, actionType, proposedValue);
+    let afterSnap: PlatformWriteSnapshot;
+    let pricingMeta: PricingResolveResult | null = null;
+
+    if (actionType === 'price') {
+      pricingMeta = await this.resolvePriceChange(productId, body);
+      afterSnap = {
+        ...beforeSnap,
+        priceCent: pricingMeta.priceCent,
+      };
+    } else {
+      const proposedValue = await this.resolveProposedValue(productId, body);
+      afterSnap = projectAfter(beforeSnap, actionType, proposedValue);
+    }
+
+    const afterJson = snapshotToJson(afterSnap);
+    if (pricingMeta) {
+      afterJson.pricing = {
+        strategy: pricingMeta.strategy,
+        sourcePriceCent: pricingMeta.sourcePriceCent,
+        clamped: pricingMeta.clamped,
+        floorCent: pricingMeta.floorCent,
+        ceilingCent: pricingMeta.ceilingCent,
+      };
+    }
 
     const saved = await this.writeRequestRepository.save(
       this.writeRequestRepository.create({
@@ -118,7 +154,7 @@ export class ProductWriteService {
         actionType,
         status: 'preview',
         beforeJson: snapshotToJson(beforeSnap),
-        afterJson: snapshotToJson(afterSnap),
+        afterJson,
         contentItemId: body.contentItemId != null ? String(body.contentItemId) : null,
         adapterName: this.writeAdapter.name,
         createdBy: String(user.id),
@@ -129,6 +165,8 @@ export class ProductWriteService {
       requestId: saved.id,
       actionType,
       contentItemId: body.contentItemId ?? null,
+      pricingStrategy: pricingMeta?.strategy ?? null,
+      priceCent: pricingMeta?.priceCent ?? null,
     });
 
     return toView(saved);
@@ -152,6 +190,9 @@ export class ProductWriteService {
     );
 
     const after = jsonToSnapshot(request.afterJson);
+    if (request.actionType === 'price') {
+      await this.assertPriceWithinBounds(after.priceCent);
+    }
     const value = valueFromAfter(request.actionType as PlatformWriteActionType, after);
     await this.writeAdapter.applyLocal(product.id, {
       actionType: request.actionType as PlatformWriteActionType,
@@ -207,6 +248,66 @@ export class ProductWriteService {
     return toView(saved);
   }
 
+  private async resolvePriceChange(
+    productId: number,
+    body: {
+      proposedValue?: string;
+      pricingStrategy?: string;
+    },
+  ): Promise<PricingResolveResult> {
+    const strategyRaw = (body.pricingStrategy || 'manual').trim().toLowerCase();
+    if (!isPricingStrategy(strategyRaw)) {
+      throw new BadRequestException(`不支持的调价策略: ${body.pricingStrategy}`);
+    }
+    const strategy: PricingStrategy = strategyRaw;
+    const policy = await this.settingsService.getPlatformWritePolicy();
+    const competitors = await this.competitorRepository.find({
+      where: { productId: String(productId) },
+      order: { capturedAt: 'DESC' },
+      take: 50,
+    });
+    const competitorPricesCent = competitors
+      .map((row) =>
+        row.competitorPriceCent == null || row.competitorPriceCent === ''
+          ? NaN
+          : Number(row.competitorPriceCent),
+      )
+      .filter((value) => Number.isFinite(value) && value >= 0);
+
+    try {
+      return applyPricingStrategy({
+        strategy,
+        proposedRaw: body.proposedValue,
+        competitorPricesCent,
+        bounds: {
+          floorCent: policy.priceFloorCent,
+          ceilingCent: policy.priceCeilingCent,
+        },
+      });
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : '调价策略计算失败',
+      );
+    }
+  }
+
+  private async assertPriceWithinBounds(priceCent: number | null): Promise<void> {
+    if (priceCent == null || !Number.isSafeInteger(priceCent) || priceCent < 0) {
+      throw new BadRequestException('预览快照中价格无效');
+    }
+    const policy = await this.settingsService.getPlatformWritePolicy();
+    if (policy.priceFloorCent != null && priceCent < policy.priceFloorCent) {
+      throw new ForbiddenException(
+        `拟调价低于下限 ${policy.priceFloorCent} 分；请重新预览`,
+      );
+    }
+    if (policy.priceCeilingCent != null && priceCent > policy.priceCeilingCent) {
+      throw new ForbiddenException(
+        `拟调价高于上限 ${policy.priceCeilingCent} 分；请重新预览`,
+      );
+    }
+  }
+
   private async resolveProposedValue(
     productId: number,
     body: {
@@ -236,8 +337,12 @@ export class ProductWriteService {
           `动作 ${body.actionType} 需关联 content_type=${expectedType} 的内容`,
         );
       }
-      if (body.actionType === 'main_image') {
-        throw new BadRequestException('主图写入暂不支持内容项，请直接传 proposedValue');
+      if (body.actionType === 'main_image' || body.actionType === 'price') {
+        throw new BadRequestException(
+          body.actionType === 'price'
+            ? '调价不支持内容项，请使用 proposedValue 或定价策略'
+            : '主图写入暂不支持内容项，请直接传 proposedValue',
+        );
       }
       const texts = parseBatchTexts(content.contentText);
       const text = (texts[0] || content.contentText || '').trim();
@@ -352,15 +457,24 @@ function snapshotToJson(snap: PlatformWriteSnapshot): Record<string, unknown> {
     productName: snap.productName,
     mainImageUrl: snap.mainImageUrl,
     detailHtml: snap.detailHtml,
+    priceCent: snap.priceCent,
     rawJson: snap.rawJson,
   };
 }
 
 function jsonToSnapshot(raw: Record<string, unknown>): PlatformWriteSnapshot {
+  const priceRaw = raw.priceCent;
+  const priceCent =
+    priceRaw == null || priceRaw === ''
+      ? null
+      : Number.isFinite(Number(priceRaw))
+        ? Number(priceRaw)
+        : null;
   return {
     productName: String(raw.productName ?? ''),
     mainImageUrl: raw.mainImageUrl == null ? null : String(raw.mainImageUrl),
     detailHtml: raw.detailHtml == null ? null : String(raw.detailHtml),
+    priceCent,
     rawJson:
       raw.rawJson && typeof raw.rawJson === 'object' && !Array.isArray(raw.rawJson)
         ? (raw.rawJson as Record<string, unknown>)
@@ -389,6 +503,13 @@ function projectAfter(
       rawJson: nextRaw,
     };
   }
+  if (actionType === 'price') {
+    const cents = Number(value);
+    return {
+      ...before,
+      priceCent: Number.isSafeInteger(cents) ? cents : before.priceCent,
+    };
+  }
   platformWrite.detailHtml = value.slice(0, 20000);
   nextRaw.platformWrite = platformWrite;
   return {
@@ -404,5 +525,9 @@ function valueFromAfter(
 ): string {
   if (actionType === 'title') return after.productName;
   if (actionType === 'main_image') return after.mainImageUrl ?? '';
+  if (actionType === 'price') {
+    if (after.priceCent == null) throw new BadRequestException('预览快照缺少价格');
+    return String(after.priceCent);
+  }
   return after.detailHtml ?? '';
 }

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Product } from '../entities/product.entity';
@@ -38,6 +38,12 @@ export class MockPlatformWriteAdapter implements PlatformWriteAdapter {
       platformWrite.detailHtml = patch.value.slice(0, 20000);
       nextRaw.platformWrite = platformWrite;
       product.rawJson = nextRaw;
+    } else if (patch.actionType === 'price') {
+      const cents = Number(patch.value);
+      if (!Number.isSafeInteger(cents) || cents < 0) {
+        throw new BadRequestException('价格分金额无效');
+      }
+      product.priceCent = String(cents);
     }
 
     product.updatedAt = new Date();
@@ -55,6 +61,8 @@ export class MockPlatformWriteAdapter implements PlatformWriteAdapter {
   ): Promise<PlatformWriteResult> {
     const product = await this.requireProduct(productId);
     product.productName = before.productName.slice(0, 256);
+    product.priceCent =
+      before.priceCent == null ? null : String(Math.max(0, Math.trunc(before.priceCent)));
     const nextRaw = { ...(before.rawJson ?? {}) } as Record<string, unknown>;
     const platformWrite = {
       ...((nextRaw.platformWrite as Record<string, unknown> | undefined) ?? {}),
@@ -104,11 +112,19 @@ export function toSnapshot(product: Product): PlatformWriteSnapshot {
     raw?.platformWrite && typeof raw.platformWrite === 'object' && !Array.isArray(raw.platformWrite)
       ? (raw.platformWrite as Record<string, unknown>)
       : null;
+  const priceRaw = product.priceCent;
+  const priceCent =
+    priceRaw == null || priceRaw === ''
+      ? null
+      : Number.isFinite(Number(priceRaw))
+        ? Number(priceRaw)
+        : null;
   return {
     productName: product.productName,
     mainImageUrl:
       platformWrite?.mainImageUrl != null ? String(platformWrite.mainImageUrl) : null,
     detailHtml: platformWrite?.detailHtml != null ? String(platformWrite.detailHtml) : null,
+    priceCent,
     rawJson: raw,
   };
 }

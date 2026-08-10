@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ContentItem } from '../content/entities/content-item.entity';
 import { MockPlatformWriteAdapter } from '../platform/adapters/mock-write.adapter';
+import { CompetitorSnapshot } from '../platform/entities/competitor-snapshot.entity';
 import { DiagnosisReport } from '../platform/entities/diagnosis-report.entity';
 import { OptimizationPlan } from '../platform/entities/optimization-plan.entity';
 import { ProductDailyStat } from '../platform/entities/product-daily-stat.entity';
@@ -31,6 +32,7 @@ import { ProductService } from './product.service';
       OptimizationPlan,
       ProductOperationLog,
       ProductWriteRequest,
+      CompetitorSnapshot,
       ContentItem,
       AuditLog,
     ]),

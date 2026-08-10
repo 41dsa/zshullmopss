@@ -106,6 +106,8 @@ export default function Settings() {
   const [platformWriteEnabled, setPlatformWriteEnabled] = useState('0')
   const [platformWriteAllowActions, setPlatformWriteAllowActions] = useState('title')
   const [platformWriteAllowConnectionIds, setPlatformWriteAllowConnectionIds] = useState('*')
+  const [platformWritePriceFloorCent, setPlatformWritePriceFloorCent] = useState('100')
+  const [platformWritePriceCeilingCent, setPlatformWritePriceCeilingCent] = useState('')
   const [aiLoading, setAiLoading] = useState(false)
   const [aiError, setAiError] = useState('')
   const [savingAi, setSavingAi] = useState(false)
@@ -243,6 +245,8 @@ export default function Settings() {
         setPlatformWriteEnabled(result.platformWriteEnabled)
         setPlatformWriteAllowActions(result.platformWriteAllowActions)
         setPlatformWriteAllowConnectionIds(result.platformWriteAllowConnectionIds)
+        setPlatformWritePriceFloorCent(result.platformWritePriceFloorCent)
+        setPlatformWritePriceCeilingCent(result.platformWritePriceCeilingCent)
       } catch (error) {
         if (!cancelled) setAiError(error instanceof Error ? error.message : '加载 AI 配置失败')
       } finally {
@@ -346,6 +350,8 @@ export default function Settings() {
         platformWriteEnabled,
         platformWriteAllowActions: platformWriteAllowActions.trim() || 'title',
         platformWriteAllowConnectionIds: platformWriteAllowConnectionIds.trim() || '*',
+        platformWritePriceFloorCent: platformWritePriceFloorCent.trim(),
+        platformWritePriceCeilingCent: platformWritePriceCeilingCent.trim(),
       })
       if (aiApiKey.trim()) {
         setAiHasApiKey(true)
@@ -902,9 +908,9 @@ export default function Settings() {
 
               <div className="border-t border-[#e5e7eb] pt-4 space-y-3">
                 <div>
-                  <h3 className="text-[13px] font-semibold text-[#0f1117]">平台写入（T3-01）</h3>
+                  <h3 className="text-[13px] font-semibold text-[#0f1117]">平台写入（T3-01 / T3-02）</h3>
                   <p className="text-[11px] text-[#9ca3af] mt-0.5">
-                    默认关闭。开启后仅 Mock 更新本地商品镜像，不调用真实平台写接口。环境变量 PLATFORM_WRITE_DISABLED=1 可硬熔断。
+                    默认关闭。开启后仅 Mock 更新本地商品镜像，不调用真实平台写接口。环境变量 PLATFORM_WRITE_DISABLED=1 可硬熔断。调价动作需将 price 加入允许动作，并配置上下限。
                   </p>
                 </div>
                 <div>
@@ -923,7 +929,7 @@ export default function Settings() {
                   <input
                     value={platformWriteAllowActions}
                     onChange={(event) => setPlatformWriteAllowActions(event.target.value)}
-                    placeholder="title,main_image,detail"
+                    placeholder="title,main_image,detail,price"
                     className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
                   />
                 </div>
@@ -935,6 +941,30 @@ export default function Settings() {
                     placeholder="* 或 1,2"
                     className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
                   />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">
+                      调价下限（分）
+                    </label>
+                    <input
+                      value={platformWritePriceFloorCent}
+                      onChange={(event) => setPlatformWritePriceFloorCent(event.target.value)}
+                      placeholder="100；空或 0 不限制"
+                      className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">
+                      调价上限（分）
+                    </label>
+                    <input
+                      value={platformWritePriceCeilingCent}
+                      onChange={(event) => setPlatformWritePriceCeilingCent(event.target.value)}
+                      placeholder="空或 0 不限制"
+                      className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                    />
+                  </div>
                 </div>
               </div>
 

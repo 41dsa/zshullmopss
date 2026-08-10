@@ -1,9 +1,9 @@
 /** 平台写适配器：与只读 PlatformAdapter 隔离，禁止经读同步路径写入。 */
-export type PlatformWriteActionType = 'title' | 'main_image' | 'detail';
+export type PlatformWriteActionType = 'title' | 'main_image' | 'detail' | 'price';
 
 export interface PlatformWritePatch {
   actionType: PlatformWriteActionType;
-  /** 标题 → product_name；主图/详情 → raw_json.platformWrite */
+  /** 标题 → product_name；主图/详情 → raw_json.platformWrite；价格 → price_cent（分，字符串整数） */
   value: string;
 }
 
@@ -11,6 +11,7 @@ export interface PlatformWriteSnapshot {
   productName: string;
   mainImageUrl: string | null;
   detailHtml: string | null;
+  priceCent: number | null;
   rawJson: Record<string, unknown> | null;
 }
 

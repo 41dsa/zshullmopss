@@ -255,6 +255,8 @@ export interface AiConfigFormValues {
   platformWriteEnabled: string
   platformWriteAllowActions: string
   platformWriteAllowConnectionIds: string
+  platformWritePriceFloorCent: string
+  platformWritePriceCeilingCent: string
 }
 
 function mapAiConfigListToForm(list: AiConfigListItem[]): AiConfigFormValues {
@@ -272,6 +274,10 @@ function mapAiConfigListToForm(list: AiConfigListItem[]): AiConfigFormValues {
       byKey['platform_write.allow_actions']?.configValueMasked || 'title',
     platformWriteAllowConnectionIds:
       byKey['platform_write.allow_connection_ids']?.configValueMasked || '*',
+    platformWritePriceFloorCent:
+      byKey['platform_write.price_floor_cent']?.configValueMasked || '100',
+    platformWritePriceCeilingCent:
+      byKey['platform_write.price_ceiling_cent']?.configValueMasked || '',
   }
 }
 
@@ -289,6 +295,8 @@ export async function fetchAiConfig(): Promise<AiConfigFormValues> {
       platformWriteEnabled: '0',
       platformWriteAllowActions: 'title',
       platformWriteAllowConnectionIds: '*',
+      platformWritePriceFloorCent: '100',
+      platformWritePriceCeilingCent: '',
     }
   }
   const result = await request<{ list: AiConfigListItem[] }>('/api/v1/settings/ai-config')
@@ -305,6 +313,8 @@ export async function saveAiConfig(values: {
   platformWriteEnabled: string
   platformWriteAllowActions: string
   platformWriteAllowConnectionIds: string
+  platformWritePriceFloorCent: string
+  platformWritePriceCeilingCent: string
 }): Promise<{ success: true }> {
   if (USE_MOCK) {
     await delay(300)
@@ -328,6 +338,14 @@ export async function saveAiConfig(values: {
         {
           configKey: 'platform_write.allow_connection_ids',
           configValue: values.platformWriteAllowConnectionIds,
+        },
+        {
+          configKey: 'platform_write.price_floor_cent',
+          configValue: values.platformWritePriceFloorCent,
+        },
+        {
+          configKey: 'platform_write.price_ceiling_cent',
+          configValue: values.platformWritePriceCeilingCent,
         },
       ],
     }),
@@ -2028,6 +2046,8 @@ export interface ProductWritePolicyView {
   allowConnectionIds: string[] | '*'
   envKillSwitch: boolean
   canApply: boolean
+  priceFloorCent: number | null
+  priceCeilingCent: number | null
   note: string
 }
 
@@ -2053,10 +2073,12 @@ export async function fetchProductWritePolicy(): Promise<ProductWritePolicyView>
     await delay(120)
     return {
       enabled: false,
-      allowActions: ['title'],
+      allowActions: ['title', 'price'],
       allowConnectionIds: '*',
       envKillSwitch: false,
       canApply: false,
+      priceFloorCent: 100,
+      priceCeilingCent: null,
       note: '当前为 Mock 本地镜像写，不会调用真实平台发布接口',
     }
   }
@@ -2079,9 +2101,10 @@ export async function fetchProductWrites(
 export async function createProductWritePreview(
   productId: number,
   body: {
-    actionType: 'title' | 'main_image' | 'detail'
+    actionType: 'title' | 'main_image' | 'detail' | 'price'
     proposedValue?: string
     contentItemId?: number
+    pricingStrategy?: 'manual' | 'align_competitor_min' | 'align_competitor_median'
   },
 ): Promise<ProductWriteRequestView> {
   if (USE_MOCK) {
@@ -2092,8 +2115,11 @@ export async function createProductWritePreview(
       connectionId: 1,
       actionType: body.actionType,
       status: 'preview',
-      before: { productName: '旧标题' },
-      after: { productName: body.proposedValue || '新标题' },
+      before: { productName: '旧标题', priceCent: 8900 },
+      after: {
+        productName: body.actionType === 'title' ? body.proposedValue || '新标题' : '旧标题',
+        priceCent: body.actionType === 'price' ? 7990 : 8900,
+      },
       contentItemId: body.contentItemId ?? null,
       adapterName: 'mock_write',
       mode: 'mock_local',

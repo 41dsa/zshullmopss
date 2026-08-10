@@ -46,6 +46,8 @@ export interface PlatformWritePolicy {
   allowActions: string[];
   allowConnectionIds: string[] | '*';
   envKillSwitch: boolean;
+  priceFloorCent: number | null;
+  priceCeilingCent: number | null;
 }
 
 export interface AuditLogSubjectRefs {
@@ -143,6 +145,8 @@ export class SettingsService {
     const enabledRaw = (map.get('platform_write.enabled') || '0').trim();
     const actionsRaw = (map.get('platform_write.allow_actions') || 'title').trim();
     const connectionsRaw = (map.get('platform_write.allow_connection_ids') || '*').trim();
+    const floorRaw = (map.get('platform_write.price_floor_cent') || '100').trim();
+    const ceilingRaw = (map.get('platform_write.price_ceiling_cent') || '').trim();
     const envKill =
       String(this.configService.get<string>('PLATFORM_WRITE_DISABLED') || '')
         .trim()
@@ -166,6 +170,8 @@ export class SettingsService {
       allowActions,
       allowConnectionIds,
       envKillSwitch: envKill,
+      priceFloorCent: parseOptionalCentBound(floorRaw),
+      priceCeilingCent: parseOptionalCentBound(ceilingRaw),
     };
   }
 
@@ -478,7 +484,7 @@ export class SettingsService {
     }
 
     if (key === 'platform_write.allow_actions') {
-      const allowed = new Set(['title', 'main_image', 'detail']);
+      const allowed = new Set(['title', 'main_image', 'detail', 'price']);
       const parts = trimmed
         .split(',')
         .map((item) => item.trim().toLowerCase())
@@ -492,6 +498,17 @@ export class SettingsService {
         }
       }
       return [...new Set(parts)].join(',');
+    }
+
+    if (
+      key === 'platform_write.price_floor_cent' ||
+      key === 'platform_write.price_ceiling_cent'
+    ) {
+      if (!trimmed || trimmed === '0') return '';
+      if (!/^\d+$/.test(trimmed)) {
+        throw new BadRequestException(`${key} 须为非负整数（分）或空`);
+      }
+      return trimmed;
     }
 
     if (key === 'platform_write.allow_connection_ids') {
@@ -522,4 +539,12 @@ export class SettingsService {
     if (plain.length <= 4) return '****';
     return `${plain.slice(0, 2)}****${plain.slice(-2)}`;
   }
+}
+
+/** 空或 0 → 不限制；正整数为分 */
+function parseOptionalCentBound(raw: string): number | null {
+  if (!raw || raw === '0') return null;
+  if (!/^\d+$/.test(raw)) return null;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
 }

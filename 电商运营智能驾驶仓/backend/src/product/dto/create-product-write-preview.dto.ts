@@ -7,10 +7,14 @@ import {
   MaxLength,
   Min,
   MinLength,
-  ValidateIf,
 } from 'class-validator';
 
-const ACTION_TYPES = ['title', 'main_image', 'detail'] as const;
+const ACTION_TYPES = ['title', 'main_image', 'detail', 'price'] as const;
+const PRICING_STRATEGIES = [
+  'manual',
+  'align_competitor_min',
+  'align_competitor_median',
+] as const;
 
 export class CreateProductWritePreviewDto {
   @IsIn(ACTION_TYPES)
@@ -28,4 +32,9 @@ export class CreateProductWritePreviewDto {
   @IsInt()
   @Min(1)
   contentItemId?: number;
+
+  /** 仅 actionType=price：人工 / 竞品最低 / 竞品中位 */
+  @IsOptional()
+  @IsIn(PRICING_STRATEGIES)
+  pricingStrategy?: (typeof PRICING_STRATEGIES)[number];
 }

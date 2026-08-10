@@ -204,6 +204,10 @@ export default function ProductCenter() {
   const [writePolicy, setWritePolicy] = useState<ProductWritePolicyView | null>(null)
   const [writeList, setWriteList] = useState<ProductWriteRequestView[]>([])
   const [writeTitleDraft, setWriteTitleDraft] = useState('')
+  const [writePriceYuanDraft, setWritePriceYuanDraft] = useState('')
+  const [writePricingStrategy, setWritePricingStrategy] = useState<
+    'manual' | 'align_competitor_min' | 'align_competitor_median'
+  >('manual')
   const [writeLoading, setWriteLoading] = useState(false)
   const [writeMessage, setWriteMessage] = useState('')
   const [writeError, setWriteError] = useState('')
@@ -267,6 +271,11 @@ export default function ProductCenter() {
       setWritePolicy(writes.policy)
       setWriteList(writes.list)
       setWriteTitleDraft(result.basicInfo.productName)
+      setWritePriceYuanDraft(
+        result.basicInfo.priceCent != null
+          ? (result.basicInfo.priceCent / 100).toFixed(2)
+          : '',
+      )
       setSelected((prev) =>
         prev && prev.id === result.basicInfo.id
           ? { ...prev, ...result.basicInfo }
@@ -436,6 +445,50 @@ export default function ProductCenter() {
       setWriteLoading(false)
     }
   }, [detail?.basicInfo.id, selected?.id, writeTitleDraft, reloadWrites])
+
+  const runWritePricePreview = useCallback(async () => {
+    const productId = detail?.basicInfo.id ?? selected?.id
+    if (!productId) {
+      setWriteError('请先选择商品')
+      return
+    }
+    if (writePricingStrategy === 'manual') {
+      const yuan = writePriceYuanDraft.trim()
+      if (!yuan) {
+        setWriteError('请填写拟调价（元）或选择竞品对齐策略')
+        return
+      }
+      const yuanNumber = Number(yuan)
+      if (!Number.isFinite(yuanNumber) || yuanNumber < 0) {
+        setWriteError('拟调价须为非负数字（元）')
+        return
+      }
+    }
+    setWriteLoading(true)
+    setWriteError('')
+    setWriteMessage('')
+    try {
+      const preview = await createProductWritePreview(productId, {
+        actionType: 'price',
+        pricingStrategy: writePricingStrategy,
+        ...(writePricingStrategy === 'manual'
+          ? { proposedValue: Number(writePriceYuanDraft.trim()).toFixed(2) }
+          : {}),
+      })
+      setWriteMessage(`调价预览已创建 · 编号 ${preview.id}（Mock，未写平台）`)
+      await reloadWrites(productId)
+    } catch (error) {
+      setWriteError(error instanceof Error ? error.message : '创建调价预览失败')
+    } finally {
+      setWriteLoading(false)
+    }
+  }, [
+    detail?.basicInfo.id,
+    selected?.id,
+    writePriceYuanDraft,
+    writePricingStrategy,
+    reloadWrites,
+  ])
 
   const runWriteApply = useCallback(
     async (requestId: number) => {
@@ -1136,6 +1189,9 @@ export default function ProductCenter() {
                   ? ` · 开关 ${writePolicy.enabled ? '开' : '关'} · 可应用 ${writePolicy.canApply ? '是' : '否'} · 白名单 ${(writePolicy.allowActions || []).join(',') || '—'}`
                   : ''}
                 {writePolicy?.envKillSwitch ? ' · 环境硬熔断' : ''}
+                {writePolicy
+                  ? ` · 调价下限 ${writePolicy.priceFloorCent != null ? formatCentsToYuan(writePolicy.priceFloorCent) : '不限'} · 上限 ${writePolicy.priceCeilingCent != null ? formatCentsToYuan(writePolicy.priceCeilingCent) : '不限'}`
+                  : ''}
               </div>
               {writeMessage ? (
                 <div className="text-[11px] text-[#059669] mb-2">{writeMessage}</div>
@@ -1162,13 +1218,69 @@ export default function ProductCenter() {
                   {writeLoading ? '预览中…' : '创建标题预览'}
                 </button>
               </div>
+              <div className="flex flex-wrap items-end gap-2 mb-3">
+                <label className="min-w-[140px]">
+                  <span className="text-[11px] text-[#6b7280] block mb-1">调价策略</span>
+                  <select
+                    value={writePricingStrategy}
+                    onChange={(event) =>
+                      setWritePricingStrategy(
+                        event.target.value as
+                          | 'manual'
+                          | 'align_competitor_min'
+                          | 'align_competitor_median',
+                      )
+                    }
+                    className="w-full text-[12px] px-2 py-1.5 border border-[#e5e7eb] rounded-md bg-white"
+                  >
+                    <option value="manual">人工指定</option>
+                    <option value="align_competitor_min">对齐竞品最低</option>
+                    <option value="align_competitor_median">对齐竞品中位</option>
+                  </select>
+                </label>
+                <label className="flex-1 min-w-[140px]">
+                  <span className="text-[11px] text-[#6b7280] block mb-1">
+                    拟调价（元）
+                    {basic?.priceCent != null
+                      ? ` · 当前 ${formatCentsToYuan(basic.priceCent)}`
+                      : ''}
+                  </span>
+                  <input
+                    value={writePriceYuanDraft}
+                    onChange={(event) => setWritePriceYuanDraft(event.target.value)}
+                    disabled={writePricingStrategy !== 'manual'}
+                    className="w-full text-[12px] px-2 py-1.5 border border-[#e5e7eb] rounded-md disabled:bg-[#f3f4f6]"
+                    placeholder="如 79.90"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={writeLoading || !detail?.basicInfo.id}
+                  onClick={() => void runWritePricePreview()}
+                  className="text-[11px] px-2 py-1.5 rounded-md bg-[#0f766e] text-white hover:bg-[#0d9488] disabled:opacity-50"
+                >
+                  {writeLoading ? '预览中…' : '创建调价预览'}
+                </button>
+              </div>
               {writeList.length === 0 ? (
-                <EmptyBlock text="暂无写入预览；请先生成预览（应用前需在设置开启写入开关）" />
+                <EmptyBlock text="暂无写入预览；请先生成预览（应用前需在设置开启写入开关，调价需白名单含 price）" />
               ) : (
                 <div className="space-y-2">
                   {writeList.map((item) => {
+                    const isPrice = item.actionType === 'price'
                     const beforeName = String(item.before.productName ?? '—')
                     const afterName = String(item.after.productName ?? '—')
+                    const beforePrice =
+                      item.before.priceCent != null
+                        ? formatCentsToYuan(Number(item.before.priceCent))
+                        : '—'
+                    const afterPrice =
+                      item.after.priceCent != null
+                        ? formatCentsToYuan(Number(item.after.priceCent))
+                        : '—'
+                    const pricing = item.after.pricing as
+                      | { strategy?: string; clamped?: boolean }
+                      | undefined
                     return (
                       <div key={item.id} className="border border-[#e5e7eb] rounded-lg p-3 text-[12px] space-y-1">
                         <div className="flex items-center justify-between gap-2">
@@ -1178,7 +1290,11 @@ export default function ProductCenter() {
                           <span className="text-[11px] text-[#9ca3af]">{formatDateTime(item.createdAt)}</span>
                         </div>
                         <div className="text-[#6b7280]">
-                          {beforeName} → {afterName}
+                          {isPrice
+                            ? `${beforePrice} → ${afterPrice}${
+                                pricing?.strategy ? ` · ${pricing.strategy}` : ''
+                              }${pricing?.clamped ? ' · 已钳制' : ''}`
+                            : `${beforeName} → ${afterName}`}
                         </div>
                         <div className="flex gap-2 pt-1">
                           {item.status === 'preview' && canApplyWrite ? (

@@ -44,12 +44,22 @@ export const AI_CONFIG_DEFS: ReadonlyArray<{
   {
     key: 'platform_write.allow_actions',
     defaultValue: 'title',
-    description: '允许的写入动作（逗号分隔）：title,main_image,detail',
+    description: '允许的写入动作（逗号分隔）：title,main_image,detail,price',
   },
   {
     key: 'platform_write.allow_connection_ids',
     defaultValue: '*',
     description: '允许写入的连接 ID（逗号分隔）；* 表示全部已启用连接',
+  },
+  {
+    key: 'platform_write.price_floor_cent',
+    defaultValue: '100',
+    description: '调价下限（分）；空或 0 表示不限制',
+  },
+  {
+    key: 'platform_write.price_ceiling_cent',
+    defaultValue: '',
+    description: '调价上限（分）；空或 0 表示不限制',
   },
 ];
 
