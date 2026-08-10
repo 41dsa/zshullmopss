@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import {
+  assertCanEnterPendingReview,
   assertValidStatusTransition,
   calcProgressPercent,
   deriveStatusFromProgress,
@@ -34,5 +35,21 @@ describe('task-state.machine', () => {
     );
     expect(() => assertValidStatusTransition('todo', 'done')).toThrow(BadRequestException);
     expect(() => assertValidStatusTransition('done', 'todo')).toThrow(BadRequestException);
+  });
+
+  it('rejects pending_review when steps are incomplete', () => {
+    expect(() =>
+      assertCanEnterPendingReview('pending_review', [{ isDone: false }, { isDone: false }]),
+    ).toThrow(BadRequestException);
+    expect(() =>
+      assertCanEnterPendingReview('pending_review', [{ isDone: true }, { isDone: false }]),
+    ).toThrow(BadRequestException);
+    expect(() =>
+      assertCanEnterPendingReview('pending_review', [{ isDone: true }, { isDone: true }]),
+    ).not.toThrow();
+    expect(() => assertCanEnterPendingReview('pending_review', [])).not.toThrow();
+    expect(() =>
+      assertCanEnterPendingReview('in_progress', [{ isDone: false }]),
+    ).not.toThrow();
   });
 });

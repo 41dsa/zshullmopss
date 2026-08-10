@@ -10,6 +10,7 @@ import { RequestUser } from '../auth/jwt.strategy';
 import { OpsTaskStep } from './entities/ops-task-step.entity';
 import { OpsTask } from './entities/ops-task.entity';
 import {
+  assertCanEnterPendingReview,
   assertValidStatusTransition,
   calcProgressPercent,
   deriveStatusFromProgress,
@@ -258,6 +259,7 @@ export class TaskService {
     if (body.status != null && body.status !== task.status) {
       assertValidStatusTransition(task.status, body.status);
       assertCanSetStatus(user, task.status, body.status);
+      assertCanEnterPendingReview(body.status, task.steps ?? []);
       task.status = body.status;
     }
     if (body.title != null) {

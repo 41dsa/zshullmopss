@@ -182,6 +182,14 @@ export default function TaskCenter() {
     setDragId(null)
     if (!current || current.apiStatus === target) return
     setActionError('')
+    if (
+      target === 'pending_review' &&
+      current.steps.length > 0 &&
+      current.steps.some((step) => !step.isDone)
+    ) {
+      setActionError('请先完成全部步骤后再提交审核')
+      return
+    }
     try {
       const updated = await patchTask(id, { status: target })
       const map = new Map(users.map((user) => [user.id, user]))
