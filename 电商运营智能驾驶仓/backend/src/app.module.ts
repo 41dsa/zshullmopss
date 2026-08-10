@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { PlatformModule } from './platform/platform.module';
+import { MetricsModule } from './metrics/metrics.module';
 import { DataModule } from './data/data.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { AssistantModule } from './assistant/assistant.module';
@@ -42,6 +43,7 @@ import { AgentWorkerModule } from './common/agent/agent-worker.module';
     AuthModule,
     UsersModule,
     PlatformModule,
+    MetricsModule,
     DataModule,
     DashboardModule,
     AssistantModule,

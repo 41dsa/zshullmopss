@@ -32,7 +32,7 @@ INSERT INTO metric_definition (metric_code, metric_name, definition_text, unit) 
   ('order_count', '订单数', '有效订单数量（剔除已取消）', '笔'),
   ('gross_profit', '毛利', 'GMV - 商品成本（不含推广费）', '元'),
   ('conversion_rate', '转化率', '支付订单数 / 商品访客数', '%')
-ON CONFLICT DO NOTHING;
+ON CONFLICT (metric_code) DO NOTHING;
 
 INSERT INTO ai_config (config_key, config_value, description, updated_by) VALUES
   ('llm.model', 'gpt-compatible', '默认模型标识', 1),

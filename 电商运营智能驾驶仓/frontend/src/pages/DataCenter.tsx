@@ -1,12 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { fetchMetricDefinitions, type MetricDefinitionView } from '@/lib/api'
 import { formatCentsToYuan, formatDateTime, formatPercent } from '@/lib/format'
-
-const metricDefinitions = [
-  { code: 'gmv', name: 'GMV', definition: '统计周期内成交总额（含运费策略按平台口径）', unit: '元' },
-  { code: 'order_count', name: '订单数', definition: '有效订单数量（剔除已取消）', unit: '笔' },
-  { code: 'gross_profit', name: '毛利', definition: 'GMV - 商品成本（不含推广费）', unit: '元' },
-  { code: 'conversion_rate', name: '转化率', definition: '支付订单数 / 商品访客数', unit: '%' },
-]
 
 const salesRows = [
   { date: '2026-08-09', gmvCent: 19840000, orderCount: 490, grossProfitCent: 5952000, conversionRate: 0.0384 },
@@ -28,6 +22,9 @@ type TabId = 'sales' | 'orders' | 'traffic' | 'metrics'
 
 export default function DataCenter() {
   const [activeTab, setActiveTab] = useState<TabId>('sales')
+  const [metrics, setMetrics] = useState<MetricDefinitionView[]>([])
+  const [metricsLoading, setMetricsLoading] = useState(false)
+  const [metricsError, setMetricsError] = useState('')
 
   const tabs: { id: TabId; label: string }[] = [
     { id: 'sales', label: '销售数据' },
@@ -35,6 +32,29 @@ export default function DataCenter() {
     { id: 'traffic', label: '流量数据' },
     { id: 'metrics', label: '指标口径' },
   ]
+
+  useEffect(() => {
+    if (activeTab !== 'metrics') return
+    let cancelled = false
+    async function loadMetrics() {
+      setMetricsLoading(true)
+      setMetricsError('')
+      try {
+        const result = await fetchMetricDefinitions()
+        if (!cancelled) setMetrics(result.list)
+      } catch (error) {
+        if (!cancelled) {
+          setMetricsError(error instanceof Error ? error.message : '加载指标口径失败')
+        }
+      } finally {
+        if (!cancelled) setMetricsLoading(false)
+      }
+    }
+    void loadMetrics()
+    return () => {
+      cancelled = true
+    }
+  }, [activeTab])
 
   return (
     <div className="space-y-4 max-w-[1400px]">
@@ -66,26 +86,47 @@ export default function DataCenter() {
       </div>
 
       {activeTab === 'metrics' ? (
-        <div className="bg-white border border-[#e5e7eb] rounded-xl overflow-hidden">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b border-[#e5e7eb] bg-[#fafafa]">
-                {['指标编码', '指标名称', '口径说明', '单位'].map((header) => (
-                  <th key={header} className="text-left text-[11px] font-semibold text-[#6b7280] px-4 py-3">{header}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {metricDefinitions.map((metric) => (
-                <tr key={metric.code} className="border-b border-[#f3f4f6]">
-                  <td className="px-4 py-3 text-[12px] font-mono text-[#374151]">{metric.code}</td>
-                  <td className="px-4 py-3 text-[13px] font-medium text-[#0f1117]">{metric.name}</td>
-                  <td className="px-4 py-3 text-[12px] text-[#6b7280]">{metric.definition}</td>
-                  <td className="px-4 py-3 text-[12px] text-[#374151]">{metric.unit}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="space-y-3">
+          {metricsError ? (
+            <div className="text-[12px] text-[#dc2626] bg-[#fff1f2] border border-[#fecdd3] rounded-lg px-3 py-2">
+              {metricsError}
+            </div>
+          ) : null}
+          <div className="bg-white border border-[#e5e7eb] rounded-xl overflow-hidden">
+            {metricsLoading ? (
+              <div className="px-4 py-8 text-[12px] text-[#6b7280] text-center">加载指标口径…</div>
+            ) : (
+              <table className="w-full">
+                <thead>
+                  <tr className="border-b border-[#e5e7eb] bg-[#fafafa]">
+                    {['指标编码', '指标名称', '口径说明', '单位'].map((header) => (
+                      <th key={header} className="text-left text-[11px] font-semibold text-[#6b7280] px-4 py-3">
+                        {header}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {metrics.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="px-4 py-8 text-[12px] text-[#6b7280] text-center">
+                        暂无指标口径，请确认已执行 database/seed.sql
+                      </td>
+                    </tr>
+                  ) : (
+                    metrics.map((metric) => (
+                      <tr key={metric.metricCode} className="border-b border-[#f3f4f6]">
+                        <td className="px-4 py-3 text-[12px] font-mono text-[#374151]">{metric.metricCode}</td>
+                        <td className="px-4 py-3 text-[13px] font-medium text-[#0f1117]">{metric.metricName}</td>
+                        <td className="px-4 py-3 text-[12px] text-[#6b7280]">{metric.definitionText}</td>
+                        <td className="px-4 py-3 text-[12px] text-[#374151]">{metric.unit || '—'}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            )}
+          </div>
         </div>
       ) : null}
 

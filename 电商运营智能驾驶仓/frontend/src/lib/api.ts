@@ -215,6 +215,53 @@ export async function triggerPlatformSync(
   })
 }
 
+export interface MetricDefinitionView {
+  metricCode: string
+  metricName: string
+  definitionText: string
+  unit: string | null
+  updatedAt: string
+}
+
+const MOCK_METRIC_DEFINITIONS: MetricDefinitionView[] = [
+  {
+    metricCode: 'conversion_rate',
+    metricName: '转化率',
+    definitionText: '支付订单数 / 商品访客数',
+    unit: '%',
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    metricCode: 'gmv',
+    metricName: 'GMV',
+    definitionText: '统计周期内成交总额（含运费策略按平台口径）',
+    unit: '元',
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    metricCode: 'gross_profit',
+    metricName: '毛利',
+    definitionText: 'GMV - 商品成本（不含推广费）',
+    unit: '元',
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    metricCode: 'order_count',
+    metricName: '订单数',
+    definitionText: '有效订单数量（剔除已取消）',
+    unit: '笔',
+    updatedAt: new Date().toISOString(),
+  },
+]
+
+export async function fetchMetricDefinitions(): Promise<{ list: MetricDefinitionView[] }> {
+  if (USE_MOCK) {
+    await delay(200)
+    return { list: MOCK_METRIC_DEFINITIONS }
+  }
+  return request<{ list: MetricDefinitionView[] }>('/api/v1/metrics/definitions')
+}
+
 export async function fetchPlatformSyncJob(jobId: number): Promise<PlatformSyncJobView> {
   if (USE_MOCK) {
     await delay(150)
