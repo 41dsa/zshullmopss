@@ -12,10 +12,12 @@ export class UpsertPlatformConnectionDto {
   @MaxLength(128)
   storeName?: string;
 
+  @IsOptional()
   @IsString()
   @MinLength(1)
   @MaxLength(4096)
-  authCredential!: string;
+  /** 新建必填；更新时可省略（沿用已加密凭证） */
+  authCredential?: string;
 
   @IsBoolean()
   syncEnabled!: boolean;

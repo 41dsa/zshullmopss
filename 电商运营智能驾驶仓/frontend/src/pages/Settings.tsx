@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/auth/AuthContext'
 import {
   fetchPlatformConnection,
@@ -36,10 +37,20 @@ const auditLogs = [
   { id: 4, time: '2026-08-09 20:30', actor: 'operator1', action: 'task.update_step', detail: '任务 #12 步骤「修改标题」完成' },
 ]
 
+function parseSettingsTab(raw: string | null): SettingsTab {
+  if (raw === 'members' || raw === 'ai' || raw === 'audit' || raw === 'platform') return raw
+  return 'platform'
+}
+
+/**
+ * 系统设置入口页。
+ * 「平台连接」Tab：复用 /platform/connection 与 /platform/sync，仅 admin。
+ */
 export default function Settings() {
   const { hasRole } = useAuth()
   const isAdmin = hasRole('admin')
-  const [tab, setTab] = useState<SettingsTab>('platform')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [tab, setTab] = useState<SettingsTab>(() => parseSettingsTab(searchParams.get('tab')))
   const [platformCode, setPlatformCode] = useState('douyin')
   const [storeName, setStoreName] = useState('驾驶舱官方旗舰店')
   const [credential, setCredential] = useState('')
@@ -70,6 +81,19 @@ export default function Settings() {
   ]
 
   const visibleTabs = tabs.filter((item) => !item.adminOnly || isAdmin)
+
+  const switchTab = (next: SettingsTab) => {
+    setTab(next)
+    setSavedTip('')
+    const nextParams = new URLSearchParams(searchParams)
+    nextParams.set('tab', next)
+    setSearchParams(nextParams, { replace: true })
+  }
+
+  useEffect(() => {
+    const fromQuery = parseSettingsTab(searchParams.get('tab'))
+    setTab(fromQuery)
+  }, [searchParams])
 
   useEffect(() => {
     if (!isAdmin || tab !== 'members') return
@@ -156,7 +180,8 @@ export default function Settings() {
   }
 
   const handleSaveConnection = async () => {
-    if (!credential.trim()) {
+    const trimmed = credential.trim()
+    if (!trimmed && !connection?.hasCredential) {
       setPlatformError('请填写授权凭证（不会在接口回传明文）')
       return
     }
@@ -167,12 +192,16 @@ export default function Settings() {
       const saved = await savePlatformConnection({
         platformCode,
         storeName: storeName.trim() || undefined,
-        authCredential: credential.trim(),
+        ...(trimmed ? { authCredential: trimmed } : {}),
         syncEnabled,
       })
       setConnection(saved)
       setCredential('')
-      setSavedTip('平台连接已保存，凭证已加密存储')
+      setSavedTip(
+        trimmed
+          ? '平台连接已保存，凭证已加密存储'
+          : '平台连接已更新（沿用已保存凭证）',
+      )
     } catch (error) {
       setPlatformError(error instanceof Error ? error.message : '保存失败')
     } finally {
@@ -242,7 +271,8 @@ export default function Settings() {
         {visibleTabs.map((item) => (
           <button
             key={item.id}
-            onClick={() => setTab(item.id)}
+            type="button"
+            onClick={() => switchTab(item.id)}
             className={`flex-1 py-2 rounded-lg text-[12px] font-medium transition-all ${
               tab === item.id ? 'bg-[#2563eb] text-white' : 'text-[#6b7280] hover:bg-[#f4f5f7]'
             }`}
@@ -260,7 +290,7 @@ export default function Settings() {
 
       {!isAdmin ? (
         <div className="bg-white border border-[#e5e7eb] rounded-xl p-8 text-center text-[13px] text-[#6b7280]">
-          系统设置中的平台连接、权限、AI 配置与审计日志仅管理员可操作。
+          系统设置（含平台连接入口）仅管理员可访问。
         </div>
       ) : null}
 
@@ -280,10 +310,10 @@ export default function Settings() {
               <div className="lg:col-span-2 bg-white border border-[#e5e7eb] rounded-xl p-5 space-y-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h2 className="text-[14px] font-semibold text-[#0f1117]">平台连接（MVP 单平台）</h2>
+                    <h2 className="text-[14px] font-semibold text-[#0f1117]">平台连接入口</h2>
                     <p className="text-[11px] text-[#9ca3af] mt-0.5">
-                      授权凭证加密存储；GET 不回传明文
-                      {connection?.hasCredential ? '（已保存凭证）' : ''}
+                      配置平台凭证并触发同步（复用平台接入 API）；凭证加密存储，GET 不回传明文
+                      {connection?.hasCredential ? '（已保存凭证，可不重复填写）' : ''}
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -323,7 +353,11 @@ export default function Settings() {
                     value={credential}
                     onChange={(event) => setCredential(event.target.value)}
                     rows={3}
-                    placeholder="粘贴 Access Token / App Secret（保存后加密入库，接口不回传明文）"
+                    placeholder={
+                      connection?.hasCredential
+                        ? '已有加密凭证；留空则沿用，填写则覆盖更新'
+                        : '粘贴 Access Token / App Secret（保存后加密入库，接口不回传明文）'
+                    }
                     className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md resize-none"
                   />
                 </div>
@@ -512,6 +546,7 @@ export default function Settings() {
             />
           </div>
           <button
+            type="button"
             onClick={() => setSavedTip('AI 配置已保存（本地示意）')}
             className="px-4 py-2 text-[12px] font-semibold bg-[#2563eb] text-white rounded-lg"
           >

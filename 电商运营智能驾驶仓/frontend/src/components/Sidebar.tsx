@@ -72,7 +72,7 @@ const navItems: NavItem[] = [
   { id: 'product-center', label: '商品中心', icon: <PackageIcon /> },
   { id: 'content-center', label: '内容中心', icon: <PenLineIcon />, roles: ['operator', 'ops_lead', 'admin'] },
   { id: 'task-center', label: '任务中心', icon: <CheckSquareIcon />, badge: 7, roles: ['operator', 'ops_lead', 'admin'] },
-  { id: 'settings', label: '系统设置', icon: <SettingsIcon />, roles: ['admin', 'ops_lead'] },
+  { id: 'settings', label: '系统设置', icon: <SettingsIcon />, roles: ['admin'] },
 ]
 
 export default function Sidebar() {

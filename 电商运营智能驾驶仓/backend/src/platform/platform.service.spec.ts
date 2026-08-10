@@ -46,4 +46,31 @@ describe('PlatformService', () => {
     expect(savedArg.authCredentialEnc).not.toContain('secret-token-abc');
     expect(decryptCredential(savedArg.authCredentialEnc, KEY)).toBe('secret-token-abc');
   });
+
+  it('updates sync settings without re-submitting credential when already stored', async () => {
+    connectionRepository.find.mockResolvedValue([
+      {
+        id: '1',
+        platformCode: 'douyin',
+        storeName: '旗舰店',
+        authCredentialEnc: 'enc-existing',
+        syncEnabled: true,
+        connectionStatus: 'connected',
+      } as PlatformConnection,
+    ]);
+
+    const view = await service.upsertConnection(
+      {
+        platformCode: 'douyin',
+        storeName: '旗舰店-改',
+        syncEnabled: false,
+      },
+      1,
+    );
+
+    expect(view.syncEnabled).toBe(false);
+    expect(view.storeName).toBe('旗舰店-改');
+    const savedArg = connectionRepository.save.mock.calls[0][0] as PlatformConnection;
+    expect(savedArg.authCredentialEnc).toBe('enc-existing');
+  });
 });

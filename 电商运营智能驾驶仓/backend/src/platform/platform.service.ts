@@ -35,15 +35,18 @@ export class PlatformService {
     dto: UpsertPlatformConnectionDto,
     actorUserId: number,
   ): Promise<PlatformConnectionView> {
-    const credential = dto.authCredential.trim();
-    if (!credential) {
+    const credential = dto.authCredential?.trim() ?? '';
+    const existing = await this.findSingleton();
+    const now = new Date();
+
+    if (!credential && !existing?.authCredentialEnc) {
       throw new BadRequestException('授权凭证不能为空');
     }
 
     const credentialsKey = this.configService.getOrThrow<string>('CREDENTIALS_KEY');
-    const enc = encryptCredential(credential, credentialsKey);
-    const existing = await this.findSingleton();
-    const now = new Date();
+    const enc = credential
+      ? encryptCredential(credential, credentialsKey)
+      : existing!.authCredentialEnc;
 
     if (existing) {
       // MVP：全局仅一条连接；切换平台时更新同一行，避免多活

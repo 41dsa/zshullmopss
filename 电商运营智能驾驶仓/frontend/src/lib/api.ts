@@ -169,7 +169,7 @@ export async function fetchPlatformConnection(): Promise<PlatformConnectionView 
 export async function savePlatformConnection(body: {
   platformCode: string
   storeName?: string
-  authCredential: string
+  authCredential?: string
   syncEnabled: boolean
 }): Promise<PlatformConnectionView> {
   if (USE_MOCK) {
@@ -183,7 +183,7 @@ export async function savePlatformConnection(body: {
       lastSyncAt: null,
       lastSyncStatus: null,
       lastErrorMessage: null,
-      hasCredential: true,
+      hasCredential: Boolean(body.authCredential?.trim()) || true,
     }
   }
   return request<PlatformConnectionView>('/api/v1/platform/connection', {
