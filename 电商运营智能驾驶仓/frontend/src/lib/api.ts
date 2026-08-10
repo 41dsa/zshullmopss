@@ -910,6 +910,102 @@ export async function fetchProducts(params?: {
   )
 }
 
+export interface ProductDetailView {
+  basicInfo: ProductListItemView
+  salesPerformance: {
+    rangeStart: string
+    rangeEnd: string
+    salesAmount: number
+    salesQty: number
+    conversionRate: number | null
+    metricsMissing: boolean
+    daily: Array<{
+      statDate: string
+      salesAmount: number
+      salesQty: number
+      conversionRate: number | null
+    }>
+  }
+  trafficAnalysis: {
+    rangeStart: string
+    rangeEnd: string
+    searchTraffic: number | null
+    clickRateAvg: number | null
+    metricsMissing: boolean
+    daily: Array<{
+      statDate: string
+      searchTraffic: number | null
+      clickRate: number | null
+    }>
+  }
+  reviewSummary: {
+    ratingAvg: number | null
+    reviewCount: number | null
+    summaryText: string | null
+    updatedAt: string
+  } | null
+  latestDiagnosis: {
+    id: number
+    productId: number
+    problem: string
+    reasons: string[]
+    suggestions: string[]
+    priority: string
+    evidence: Array<Record<string, unknown>>
+    status: string
+    createdAt: string
+  } | null
+  optimizationPlans: Array<{
+    id: number
+    diagnosisReportId: number
+    planTitle: string
+    planContent: Record<string, unknown> | unknown[]
+    createdAt: string
+  }>
+  operationLogs: Array<{
+    id: number
+    actionType: string
+    actionDetail: string | null
+    operatorId: number | null
+    refId: number | null
+    createdAt: string
+  }>
+}
+
+export async function fetchProductDetail(productId: number): Promise<ProductDetailView> {
+  if (USE_MOCK) {
+    await delay(200)
+    const list = await fetchProducts({ page: 1, pageSize: 50 })
+    const basic = list.list.find((item) => item.id === productId) ?? list.list[0]
+    if (!basic) throw new Error('商品不存在')
+    return {
+      basicInfo: basic,
+      salesPerformance: {
+        rangeStart: '2026-08-04',
+        rangeEnd: '2026-08-10',
+        salesAmount: basic.salesAmount,
+        salesQty: basic.salesQty,
+        conversionRate: basic.conversionRate,
+        metricsMissing: false,
+        daily: [],
+      },
+      trafficAnalysis: {
+        rangeStart: '2026-08-04',
+        rangeEnd: '2026-08-10',
+        searchTraffic: 1200,
+        clickRateAvg: 0.032,
+        metricsMissing: false,
+        daily: [],
+      },
+      reviewSummary: null,
+      latestDiagnosis: null,
+      optimizationPlans: [],
+      operationLogs: [],
+    }
+  }
+  return request<ProductDetailView>(`/api/v1/products/${productId}`)
+}
+
 export async function fetchProductData(productId: number): Promise<ProductDataView> {
   if (USE_MOCK) {
     await delay(200)

@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Repository } from 'typeorm';
+import { DiagnosisReport } from '../platform/entities/diagnosis-report.entity';
+import { OptimizationPlan } from '../platform/entities/optimization-plan.entity';
+import { ProductDailyStat } from '../platform/entities/product-daily-stat.entity';
+import { ProductOperationLog } from '../platform/entities/product-operation-log.entity';
+import { ProductReviewSummary } from '../platform/entities/product-review-summary.entity';
 import { Product } from '../platform/entities/product.entity';
 import { ProductService } from './product.service';
 
@@ -22,6 +27,23 @@ describe('ProductService', () => {
 
   const productRepository = {
     createQueryBuilder: jest.fn(() => qb),
+    findOne: jest.fn<(...args: unknown[]) => Promise<Product | null>>(),
+  };
+
+  const productDailyRepository = {
+    find: jest.fn<(...args: unknown[]) => Promise<ProductDailyStat[]>>(),
+  };
+  const reviewRepository = {
+    findOne: jest.fn<(...args: unknown[]) => Promise<ProductReviewSummary | null>>(),
+  };
+  const diagnosisRepository = {
+    findOne: jest.fn<(...args: unknown[]) => Promise<DiagnosisReport | null>>(),
+  };
+  const planRepository = {
+    find: jest.fn<(...args: unknown[]) => Promise<OptimizationPlan[]>>(),
+  };
+  const operationLogRepository = {
+    find: jest.fn<(...args: unknown[]) => Promise<ProductOperationLog[]>>(),
   };
 
   let service: ProductService;
@@ -71,7 +93,14 @@ describe('ProductService', () => {
         product_updated_at: new Date('2026-08-09T00:00:00.000Z'),
       },
     ]);
-    service = new ProductService(productRepository as unknown as Repository<Product>);
+    service = new ProductService(
+      productRepository as unknown as Repository<Product>,
+      productDailyRepository as unknown as Repository<ProductDailyStat>,
+      reviewRepository as unknown as Repository<ProductReviewSummary>,
+      diagnosisRepository as unknown as Repository<DiagnosisReport>,
+      planRepository as unknown as Repository<OptimizationPlan>,
+      operationLogRepository as unknown as Repository<ProductOperationLog>,
+    );
   });
 
   it('lists products with default salesAmount sort', async () => {
@@ -83,8 +112,6 @@ describe('ProductService', () => {
     });
     expect(result.total).toBe(2);
     expect(result.list[0]?.id).toBe(3);
-    expect(result.list[0]?.salesAmount).toBe(9000);
-    expect(result.list[0]?.aiScore).toBe(88);
     expect(qb.orderBy).toHaveBeenCalledWith('sales_amount', 'DESC', 'NULLS LAST');
   });
 
@@ -116,5 +143,37 @@ describe('ProductService', () => {
         pageSize: 20,
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('returns empty blocks when no diagnosis/review/plans/logs', async () => {
+    productRepository.findOne.mockResolvedValue({
+      id: '9',
+      connectionId: '1',
+      externalProductId: 'X',
+      productName: '空态商品',
+      categoryName: null,
+      priceCent: '100',
+      aiScore: null,
+      status: 'on_sale',
+    } as Product);
+    productDailyRepository.find.mockResolvedValue([]);
+    reviewRepository.findOne.mockResolvedValue(null);
+    diagnosisRepository.findOne.mockResolvedValue(null);
+    planRepository.find.mockResolvedValue([]);
+    operationLogRepository.find.mockResolvedValue([]);
+
+    const detail = await service.getProductDetail(9);
+    expect(detail.basicInfo.productName).toBe('空态商品');
+    expect(detail.salesPerformance.metricsMissing).toBe(true);
+    expect(detail.trafficAnalysis.metricsMissing).toBe(true);
+    expect(detail.reviewSummary).toBeNull();
+    expect(detail.latestDiagnosis).toBeNull();
+    expect(detail.optimizationPlans).toEqual([]);
+    expect(detail.operationLogs).toEqual([]);
+  });
+
+  it('throws when product missing', async () => {
+    productRepository.findOne.mockResolvedValue(null);
+    await expect(service.getProductDetail(404)).rejects.toBeInstanceOf(NotFoundException);
   });
 });

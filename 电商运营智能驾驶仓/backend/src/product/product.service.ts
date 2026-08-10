@@ -1,7 +1,12 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Between, Repository } from 'typeorm';
 import { PRODUCT_METRICS_LOOKBACK_DAYS } from '../data/data.service';
+import { DiagnosisReport } from '../platform/entities/diagnosis-report.entity';
+import { OptimizationPlan } from '../platform/entities/optimization-plan.entity';
+import { ProductDailyStat } from '../platform/entities/product-daily-stat.entity';
+import { ProductOperationLog } from '../platform/entities/product-operation-log.entity';
+import { ProductReviewSummary } from '../platform/entities/product-review-summary.entity';
 import { Product } from '../platform/entities/product.entity';
 import { ProductSortBy } from './dto/list-products.query.dto';
 
@@ -19,11 +24,83 @@ export interface ProductListItemView {
   status: string;
 }
 
+export interface ProductDetailView {
+  basicInfo: ProductListItemView;
+  salesPerformance: {
+    rangeStart: string;
+    rangeEnd: string;
+    salesAmount: number;
+    salesQty: number;
+    conversionRate: number | null;
+    metricsMissing: boolean;
+    daily: Array<{
+      statDate: string;
+      salesAmount: number;
+      salesQty: number;
+      conversionRate: number | null;
+    }>;
+  };
+  trafficAnalysis: {
+    rangeStart: string;
+    rangeEnd: string;
+    searchTraffic: number | null;
+    clickRateAvg: number | null;
+    metricsMissing: boolean;
+    daily: Array<{
+      statDate: string;
+      searchTraffic: number | null;
+      clickRate: number | null;
+    }>;
+  };
+  reviewSummary: {
+    ratingAvg: number | null;
+    reviewCount: number | null;
+    summaryText: string | null;
+    updatedAt: string;
+  } | null;
+  latestDiagnosis: {
+    id: number;
+    productId: number;
+    problem: string;
+    reasons: string[];
+    suggestions: string[];
+    priority: string;
+    evidence: Array<Record<string, unknown>>;
+    status: string;
+    createdAt: string;
+  } | null;
+  optimizationPlans: Array<{
+    id: number;
+    diagnosisReportId: number;
+    planTitle: string;
+    planContent: Record<string, unknown> | unknown[];
+    createdAt: string;
+  }>;
+  operationLogs: Array<{
+    id: number;
+    actionType: string;
+    actionDetail: string | null;
+    operatorId: number | null;
+    refId: number | null;
+    createdAt: string;
+  }>;
+}
+
 @Injectable()
 export class ProductService {
   constructor(
     @InjectRepository(Product)
     private readonly productRepository: Repository<Product>,
+    @InjectRepository(ProductDailyStat)
+    private readonly productDailyRepository: Repository<ProductDailyStat>,
+    @InjectRepository(ProductReviewSummary)
+    private readonly reviewRepository: Repository<ProductReviewSummary>,
+    @InjectRepository(DiagnosisReport)
+    private readonly diagnosisRepository: Repository<DiagnosisReport>,
+    @InjectRepository(OptimizationPlan)
+    private readonly planRepository: Repository<OptimizationPlan>,
+    @InjectRepository(ProductOperationLog)
+    private readonly operationLogRepository: Repository<ProductOperationLog>,
   ) {}
 
   async listProducts(params: {
@@ -142,6 +219,154 @@ export class ProductService {
       dataUpdatedAt: maxIso(updatedCandidates),
     };
   }
+
+  async getProductDetail(
+    productId: number,
+    range?: { startDate?: string; endDate?: string },
+  ): Promise<ProductDetailView> {
+    const product = await this.productRepository.findOne({
+      where: { id: String(productId) },
+    });
+    if (!product) {
+      throw new NotFoundException('商品不存在');
+    }
+
+    const { startDate, endDate } = resolveRange(range?.startDate, range?.endDate);
+    assertDateOrder(startDate, endDate);
+
+    const dailyRows = await this.productDailyRepository.find({
+      where: {
+        productId: product.id,
+        statDate: Between(startDate, endDate),
+      },
+      order: { statDate: 'DESC' },
+    });
+
+    const salesAmount = dailyRows.reduce((sum, row) => sum + toNumber(row.salesAmountCent), 0);
+    const salesQty = dailyRows.reduce((sum, row) => sum + toNumber(row.salesQty), 0);
+    const conversionSamples = dailyRows
+      .map((row) => (row.conversionRate == null ? null : Number(row.conversionRate)))
+      .filter((value): value is number => value != null);
+    const conversionRate =
+      conversionSamples.length === 0
+        ? null
+        : conversionSamples.reduce((sum, value) => sum + value, 0) / conversionSamples.length;
+    const searchTrafficSum = dailyRows.reduce(
+      (sum, row) => sum + (row.searchTraffic == null ? 0 : toNumber(row.searchTraffic)),
+      0,
+    );
+    const clickSamples = dailyRows
+      .map((row) => (row.clickRate == null ? null : Number(row.clickRate)))
+      .filter((value): value is number => value != null);
+    const clickRateAvg =
+      clickSamples.length === 0
+        ? null
+        : clickSamples.reduce((sum, value) => sum + value, 0) / clickSamples.length;
+    const metricsMissing = dailyRows.length === 0;
+    const trendFlag = dailyRows[0]?.trendFlag ?? null;
+
+    const [review, latestDiagnosis, plans, logs] = await Promise.all([
+      this.reviewRepository.findOne({ where: { productId: product.id } }),
+      this.diagnosisRepository.findOne({
+        where: { productId: product.id },
+        order: { createdAt: 'DESC' },
+      }),
+      this.planRepository.find({
+        where: { productId: product.id },
+        order: { createdAt: 'DESC' },
+        take: 20,
+      }),
+      this.operationLogRepository.find({
+        where: { productId: product.id },
+        order: { createdAt: 'DESC' },
+        take: 50,
+      }),
+    ]);
+
+    const basicInfo: ProductListItemView = {
+      id: Number(product.id),
+      externalProductId: product.externalProductId,
+      productName: product.productName,
+      categoryName: product.categoryName,
+      salesAmount,
+      salesQty,
+      conversionRate,
+      trendFlag,
+      aiScore: product.aiScore == null ? null : Number(product.aiScore),
+      price: product.priceCent == null ? null : toNumber(product.priceCent),
+      status: product.status,
+    };
+
+    return {
+      basicInfo,
+      salesPerformance: {
+        rangeStart: startDate,
+        rangeEnd: endDate,
+        salesAmount,
+        salesQty,
+        conversionRate,
+        metricsMissing,
+        daily: dailyRows.map((row) => ({
+          statDate: normalizeDate(row.statDate),
+          salesAmount: toNumber(row.salesAmountCent),
+          salesQty: toNumber(row.salesQty),
+          conversionRate: row.conversionRate == null ? null : Number(row.conversionRate),
+        })),
+      },
+      trafficAnalysis: {
+        rangeStart: startDate,
+        rangeEnd: endDate,
+        searchTraffic: metricsMissing ? null : searchTrafficSum,
+        clickRateAvg,
+        metricsMissing,
+        daily: dailyRows.map((row) => ({
+          statDate: normalizeDate(row.statDate),
+          searchTraffic: row.searchTraffic == null ? null : toNumber(row.searchTraffic),
+          clickRate: row.clickRate == null ? null : Number(row.clickRate),
+        })),
+      },
+      reviewSummary: review
+        ? {
+            ratingAvg: review.ratingAvg == null ? null : Number(review.ratingAvg),
+            reviewCount: review.reviewCount == null ? null : toNumber(review.reviewCount),
+            summaryText: review.summaryText,
+            updatedAt: review.updatedAt.toISOString(),
+          }
+        : null,
+      latestDiagnosis: latestDiagnosis
+        ? {
+            id: Number(latestDiagnosis.id),
+            productId: Number(latestDiagnosis.productId),
+            problem: latestDiagnosis.problem,
+            reasons: Array.isArray(latestDiagnosis.reasonJson) ? latestDiagnosis.reasonJson : [],
+            suggestions: Array.isArray(latestDiagnosis.suggestionsJson)
+              ? latestDiagnosis.suggestionsJson
+              : [],
+            priority: latestDiagnosis.priority,
+            evidence: Array.isArray(latestDiagnosis.evidenceJson)
+              ? latestDiagnosis.evidenceJson
+              : [],
+            status: latestDiagnosis.status,
+            createdAt: latestDiagnosis.createdAt.toISOString(),
+          }
+        : null,
+      optimizationPlans: plans.map((plan) => ({
+        id: Number(plan.id),
+        diagnosisReportId: Number(plan.diagnosisReportId),
+        planTitle: plan.planTitle,
+        planContent: plan.planContentJson,
+        createdAt: plan.createdAt.toISOString(),
+      })),
+      operationLogs: logs.map((log) => ({
+        id: Number(log.id),
+        actionType: log.actionType,
+        actionDetail: log.actionDetail,
+        operatorId: log.operatorId == null ? null : Number(log.operatorId),
+        refId: log.refId == null ? null : Number(log.refId),
+        createdAt: log.createdAt.toISOString(),
+      })),
+    };
+  }
 }
 
 function resolveRange(startDate?: string, endDate?: string): { startDate: string; endDate: string } {
@@ -176,4 +401,15 @@ function assertDateOrder(startDate: string, endDate: string): void {
 function maxIso(values: string[]): string | null {
   if (values.length === 0) return null;
   return values.reduce((latest, current) => (current > latest ? current : latest));
+}
+
+function toNumber(value: string | number): number {
+  return typeof value === 'number' ? value : Number(value);
+}
+
+function normalizeDate(value: string | Date): string {
+  if (typeof value === 'string') {
+    return value.slice(0, 10);
+  }
+  return value.toISOString().slice(0, 10);
 }

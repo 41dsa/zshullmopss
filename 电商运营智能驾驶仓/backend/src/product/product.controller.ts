@@ -1,7 +1,8 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Param, ParseIntPipe, Query } from '@nestjs/common';
 import { Public } from '../common/auth/public.decorator';
 import { Roles } from '../common/auth/roles.decorator';
 import { ListProductsQueryDto } from './dto/list-products.query.dto';
+import { ProductDetailQueryDto } from './dto/product-detail.query.dto';
 import { ProductService } from './product.service';
 
 @Controller('products')
@@ -25,6 +26,18 @@ export class ProductController {
       endDate: query.endDate,
       page: query.page ?? 1,
       pageSize: query.pageSize ?? 20,
+    });
+  }
+
+  @Get(':productId')
+  @Roles('operator', 'ops_lead', 'boss', 'admin')
+  detail(
+    @Param('productId', ParseIntPipe) productId: number,
+    @Query() query: ProductDetailQueryDto,
+  ) {
+    return this.productService.getProductDetail(productId, {
+      startDate: query.startDate,
+      endDate: query.endDate,
     });
   }
 }

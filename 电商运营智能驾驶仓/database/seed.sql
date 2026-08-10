@@ -144,3 +144,33 @@ JOIN (VALUES
 WHERE NOT EXISTS (
   SELECT 1 FROM ops_task_step st WHERE st.task_id = t.id AND st.step_order = s.step_order
 );
+
+-- 商品详情七大模块演示：评价 / 方案 / 操作记录（可重复执行）
+INSERT INTO product_review_summary (product_id, rating_avg, review_count, summary_text)
+SELECT p.id, 4.60, 128, '音质与续航获好评，部分买家反馈充电仓轻微异响。'
+FROM product p
+WHERE p.external_product_id = 'MOCK-1002'
+  AND NOT EXISTS (
+    SELECT 1 FROM product_review_summary r WHERE r.product_id = p.id
+  );
+
+INSERT INTO optimization_plan (diagnosis_report_id, product_id, plan_title, plan_content_json, created_by)
+SELECT d.id, d.product_id, '调价并对齐竞品卖点',
+  '{"steps":["核对近 7 日价差","主图补充场景卖点","观察 48 小时转化"],"ownerHint":"运营"}'::jsonb,
+  2
+FROM diagnosis_report d
+WHERE d.product_id = (SELECT id FROM product WHERE external_product_id = 'MOCK-1002' LIMIT 1)
+  AND NOT EXISTS (
+    SELECT 1 FROM optimization_plan op WHERE op.product_id = d.product_id
+  )
+ORDER BY d.created_at DESC
+LIMIT 1;
+
+INSERT INTO product_operation_log (product_id, operator_id, action_type, action_detail, ref_id)
+SELECT p.id, 2, 'view_detail', '查看商品详情（演示数据）', NULL
+FROM product p
+WHERE p.external_product_id = 'MOCK-1002'
+  AND NOT EXISTS (
+    SELECT 1 FROM product_operation_log l
+    WHERE l.product_id = p.id AND l.action_type = 'view_detail'
+  );
