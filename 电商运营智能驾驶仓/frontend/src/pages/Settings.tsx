@@ -42,9 +42,14 @@ function parseSettingsTab(raw: string | null): SettingsTab {
   return 'platform'
 }
 
+function roleLabel(code: RoleCode | string): string {
+  return ALL_ROLES.find((item) => item.code === code)?.label ?? code
+}
+
 /**
  * 系统设置入口页。
- * 「平台连接」Tab：复用 /platform/connection 与 /platform/sync，仅 admin。
+ * 「平台连接」Tab：复用 /platform/*，仅 admin。
+ * 「权限管理」Tab：复用 /users*，仅 admin。
  */
 export default function Settings() {
   const { hasRole } = useAuth()
@@ -65,6 +70,9 @@ export default function Settings() {
   const [temperature, setTemperature] = useState('0.3')
   const [savedTip, setSavedTip] = useState('')
   const [members, setMembers] = useState<MemberUser[]>([])
+  const [membersTotal, setMembersTotal] = useState(0)
+  const [membersKeyword, setMembersKeyword] = useState('')
+  const [membersKeywordApplied, setMembersKeywordApplied] = useState('')
   const [membersLoading, setMembersLoading] = useState(false)
   const [membersError, setMembersError] = useState('')
   const [editingUserId, setEditingUserId] = useState<number | null>(null)
@@ -102,8 +110,15 @@ export default function Settings() {
       setMembersLoading(true)
       setMembersError('')
       try {
-        const result = await fetchUsers({ page: 1, pageSize: 50 })
-        if (!cancelled) setMembers(result.list)
+        const result = await fetchUsers({
+          page: 1,
+          pageSize: 50,
+          keyword: membersKeywordApplied || undefined,
+        })
+        if (!cancelled) {
+          setMembers(result.list)
+          setMembersTotal(result.total)
+        }
       } catch (error) {
         if (!cancelled) setMembersError(error instanceof Error ? error.message : '加载成员失败')
       } finally {
@@ -114,7 +129,7 @@ export default function Settings() {
     return () => {
       cancelled = true
     }
-  }, [isAdmin, tab])
+  }, [isAdmin, tab, membersKeywordApplied])
 
   useEffect(() => {
     if (!isAdmin || tab !== 'platform') return
@@ -290,7 +305,7 @@ export default function Settings() {
 
       {!isAdmin ? (
         <div className="bg-white border border-[#e5e7eb] rounded-xl p-8 text-center text-[13px] text-[#6b7280]">
-          系统设置（含平台连接入口）仅管理员可访问。
+          系统设置（平台连接、权限管理等）仅管理员可访问。
         </div>
       ) : null}
 
@@ -438,6 +453,51 @@ export default function Settings() {
             </div>
           ) : null}
           <div className="bg-white border border-[#e5e7eb] rounded-xl overflow-hidden">
+            <div className="px-5 pt-5 pb-4 border-b border-[#e5e7eb] space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-[14px] font-semibold text-[#0f1117]">权限管理入口</h2>
+                  <p className="text-[11px] text-[#9ca3af] mt-0.5">
+                    查看成员并分配角色（复用用户与权限 API）；侧栏与本页仅 admin 可访问
+                  </p>
+                </div>
+                <span className="text-[11px] text-[#6b7280]">共 {membersTotal} 人</span>
+              </div>
+              <form
+                className="flex flex-wrap gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  setEditingUserId(null)
+                  setMembersKeywordApplied(membersKeyword.trim())
+                }}
+              >
+                <input
+                  value={membersKeyword}
+                  onChange={(event) => setMembersKeyword(event.target.value)}
+                  placeholder="按用户名 / 显示名搜索"
+                  className="flex-1 min-w-[200px] text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-2 text-[12px] font-medium bg-[#2563eb] text-white rounded-lg hover:bg-[#1d4ed8]"
+                >
+                  搜索
+                </button>
+                {membersKeywordApplied ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMembersKeyword('')
+                      setMembersKeywordApplied('')
+                      setEditingUserId(null)
+                    }}
+                    className="px-3 py-2 text-[12px] font-medium border border-[#e5e7eb] rounded-lg hover:bg-[#f8f9fa]"
+                  >
+                    清空
+                  </button>
+                ) : null}
+              </form>
+            </div>
             <table className="w-full">
               <thead>
                 <tr className="border-b border-[#e5e7eb] bg-[#fafafa]">
@@ -454,7 +514,9 @@ export default function Settings() {
                 ) : null}
                 {!membersLoading && members.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="px-4 py-6 text-[12px] text-[#6b7280] text-center">暂无成员</td>
+                    <td colSpan={4} className="px-4 py-6 text-[12px] text-[#6b7280] text-center">
+                      {membersKeywordApplied ? '无匹配成员' : '暂无成员'}
+                    </td>
                   </tr>
                 ) : null}
                 {members.map((member) => (
@@ -479,7 +541,13 @@ export default function Settings() {
                       ) : (
                         <div className="flex gap-1 flex-wrap">
                           {member.roleCodes.map((role) => (
-                            <span key={role} className="text-[10px] bg-[#f4f5f7] text-[#374151] px-2 py-0.5 rounded">{role}</span>
+                            <span
+                              key={role}
+                              className="text-[10px] bg-[#f4f5f7] text-[#374151] px-2 py-0.5 rounded"
+                              title={role}
+                            >
+                              {roleLabel(role)}
+                            </span>
                           ))}
                         </div>
                       )}
@@ -518,6 +586,9 @@ export default function Settings() {
                 ))}
               </tbody>
             </table>
+            <div className="px-5 py-3 text-[11px] text-[#9ca3af] border-t border-[#f3f4f6]">
+              复用 GET /users、PUT /users/:id/roles；保护最后一个管理员；深链 /settings?tab=members
+            </div>
           </div>
         </div>
       ) : null}
