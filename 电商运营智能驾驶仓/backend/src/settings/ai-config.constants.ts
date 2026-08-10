@@ -1,0 +1,45 @@
+/** 可管理的 AI 配置键与默认值（单租户 KV） */
+export const AI_CONFIG_DEFS: ReadonlyArray<{
+  key: string;
+  defaultValue: string;
+  description: string;
+  secret?: boolean;
+}> = [
+  {
+    key: 'llm.mode',
+    defaultValue: 'http',
+    description: '调用模式：mock | http（无 Key 时 Worker 仍回退 mock）',
+  },
+  {
+    key: 'llm.model',
+    defaultValue: 'deepseek-chat',
+    description: '默认模型标识',
+  },
+  {
+    key: 'llm.temperature',
+    defaultValue: '0.3',
+    description: '生成温度（0–2）',
+  },
+  {
+    key: 'llm.base_url',
+    defaultValue: '',
+    description: 'OpenAI 兼容接口 Base URL',
+  },
+  {
+    key: 'llm.api_key',
+    defaultValue: '',
+    description: 'API Key（加密存储，接口不回传明文）',
+    secret: true,
+  },
+  {
+    key: 'llm.timeout_seconds',
+    defaultValue: '30',
+    description: 'LLM 请求超时秒数',
+  },
+];
+
+export const AI_CONFIG_SECRET_KEYS = new Set(
+  AI_CONFIG_DEFS.filter((item) => item.secret).map((item) => item.key),
+);
+
+export const AI_CONFIG_ALLOWED_KEYS = new Set(AI_CONFIG_DEFS.map((item) => item.key));

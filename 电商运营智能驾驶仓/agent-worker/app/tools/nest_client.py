@@ -36,6 +36,11 @@ async def fetch_product(settings: Settings, product_id: int) -> dict[str, Any]:
     return await _get_data(settings, f"data/products/{product_id}")
 
 
+async def fetch_ai_runtime(settings: Settings) -> dict[str, Any]:
+    """内部拉取明文 LLM 运行时配置（含 apiKey）。"""
+    return await _get_data(settings, "settings/ai-config/runtime")
+
+
 async def fetch_sales(
     settings: Settings,
     *,

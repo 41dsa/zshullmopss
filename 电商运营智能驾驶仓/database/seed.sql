@@ -35,9 +35,13 @@ INSERT INTO metric_definition (metric_code, metric_name, definition_text, unit) 
 ON CONFLICT (metric_code) DO NOTHING;
 
 INSERT INTO ai_config (config_key, config_value, description, updated_by) VALUES
-  ('llm.model', 'gpt-compatible', '默认模型标识', 1),
-  ('llm.temperature', '0.3', '生成温度', 1)
-ON CONFLICT DO NOTHING;
+  ('llm.mode', 'http', '调用模式：mock | http（无 Key 时 Worker 仍回退 mock）', 1),
+  ('llm.model', 'deepseek-chat', '默认模型标识', 1),
+  ('llm.temperature', '0.3', '生成温度（0–2）', 1),
+  ('llm.base_url', '', 'OpenAI 兼容接口 Base URL', 1),
+  ('llm.api_key', '', 'API Key（加密存储，接口不回传明文）', 1),
+  ('llm.timeout_seconds', '30', 'LLM 请求超时秒数', 1)
+ON CONFLICT (config_key) DO NOTHING;
 
 -- 今日任务演示数据（可重复执行：按标题去重）
 INSERT INTO ops_task (

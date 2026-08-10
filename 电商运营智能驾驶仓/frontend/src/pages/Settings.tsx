@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/auth/AuthContext'
 import {
+  fetchAiConfig,
   fetchPlatformConnection,
   fetchPlatformSyncJob,
   fetchUsers,
+  saveAiConfig,
   savePlatformConnection,
   triggerPlatformSync,
   updateUserRoles,
@@ -50,6 +52,7 @@ function roleLabel(code: RoleCode | string): string {
  * 系统设置入口页。
  * 「平台连接」Tab：复用 /platform/*，仅 admin。
  * 「权限管理」Tab：复用 /users*，仅 admin。
+ * 「AI 配置」Tab：复用 /settings/ai-config，仅 admin。
  */
 export default function Settings() {
   const { hasRole } = useAuth()
@@ -66,8 +69,16 @@ export default function Settings() {
   const [savingConnection, setSavingConnection] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [syncJob, setSyncJob] = useState<PlatformSyncJobView | null>(null)
-  const [aiModel, setAiModel] = useState('gpt-compatible')
+  const [aiMode, setAiMode] = useState('http')
+  const [aiModel, setAiModel] = useState('deepseek-chat')
   const [temperature, setTemperature] = useState('0.3')
+  const [aiBaseUrl, setAiBaseUrl] = useState('')
+  const [aiApiKey, setAiApiKey] = useState('')
+  const [aiTimeoutSeconds, setAiTimeoutSeconds] = useState('30')
+  const [aiHasApiKey, setAiHasApiKey] = useState(false)
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiError, setAiError] = useState('')
+  const [savingAi, setSavingAi] = useState(false)
   const [savedTip, setSavedTip] = useState('')
   const [members, setMembers] = useState<MemberUser[]>([])
   const [membersTotal, setMembersTotal] = useState(0)
@@ -158,6 +169,34 @@ export default function Settings() {
     }
   }, [isAdmin, tab])
 
+  useEffect(() => {
+    if (!isAdmin || tab !== 'ai') return
+    let cancelled = false
+    async function loadAiConfig() {
+      setAiLoading(true)
+      setAiError('')
+      try {
+        const result = await fetchAiConfig()
+        if (cancelled) return
+        setAiMode(result.mode)
+        setAiModel(result.model)
+        setTemperature(result.temperature)
+        setAiBaseUrl(result.baseUrl)
+        setAiTimeoutSeconds(result.timeoutSeconds)
+        setAiHasApiKey(result.hasApiKey)
+        setAiApiKey('')
+      } catch (error) {
+        if (!cancelled) setAiError(error instanceof Error ? error.message : '加载 AI 配置失败')
+      } finally {
+        if (!cancelled) setAiLoading(false)
+      }
+    }
+    void loadAiConfig()
+    return () => {
+      cancelled = true
+    }
+  }, [isAdmin, tab])
+
   const openRoleEditor = (member: MemberUser) => {
     setEditingUserId(member.id)
     setDraftRoles([...member.roleCodes])
@@ -191,6 +230,44 @@ export default function Settings() {
       setMembersError(error instanceof Error ? error.message : '角色更新失败')
     } finally {
       setSavingRoles(false)
+    }
+  }
+
+  const handleSaveAiConfig = async () => {
+    const temp = Number(temperature)
+    if (!Number.isFinite(temp) || temp < 0 || temp > 2) {
+      setAiError('Temperature 需在 0–2 之间')
+      return
+    }
+    const timeout = Number(aiTimeoutSeconds)
+    if (!Number.isFinite(timeout) || timeout < 1 || timeout > 300) {
+      setAiError('超时秒数需在 1–300 之间')
+      return
+    }
+    if (!aiModel.trim()) {
+      setAiError('模型不能为空')
+      return
+    }
+    setSavingAi(true)
+    setAiError('')
+    try {
+      await saveAiConfig({
+        mode: aiMode,
+        model: aiModel.trim(),
+        temperature: String(temp),
+        baseUrl: aiBaseUrl.trim(),
+        timeoutSeconds: String(Math.round(timeout)),
+        apiKey: aiApiKey,
+      })
+      if (aiApiKey.trim()) {
+        setAiHasApiKey(true)
+        setAiApiKey('')
+      }
+      setSavedTip('AI 配置已保存；Worker 约 30 秒内拉取生效（也可用重启立即生效）')
+    } catch (error) {
+      setAiError(error instanceof Error ? error.message : '保存 AI 配置失败')
+    } finally {
+      setSavingAi(false)
     }
   }
 
@@ -594,35 +671,112 @@ export default function Settings() {
       ) : null}
 
       {isAdmin && tab === 'ai' ? (
-        <div className="bg-white border border-[#e5e7eb] rounded-xl p-5 max-w-xl space-y-4">
-          <h2 className="text-[14px] font-semibold text-[#0f1117]">AI 配置（P1）</h2>
-          <div>
-            <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">模型</label>
-            <select
-              value={aiModel}
-              onChange={(event) => setAiModel(event.target.value)}
-              className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
-            >
-              <option value="gpt-compatible">兼容 OpenAI 协议模型</option>
-              <option value="qwen">通义千问</option>
-              <option value="deepseek">DeepSeek</option>
-            </select>
-          </div>
-          <div>
-            <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">Temperature</label>
-            <input
-              value={temperature}
-              onChange={(event) => setTemperature(event.target.value)}
-              className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
-            />
-          </div>
-          <button
-            type="button"
-            onClick={() => setSavedTip('AI 配置已保存（本地示意）')}
-            className="px-4 py-2 text-[12px] font-semibold bg-[#2563eb] text-white rounded-lg"
-          >
-            保存配置
-          </button>
+        <div className="space-y-3 max-w-xl">
+          {aiError ? (
+            <div className="text-[12px] text-[#dc2626] bg-[#fff1f2] border border-[#fecdd3] rounded-lg px-3 py-2">
+              {aiError}
+            </div>
+          ) : null}
+          {aiLoading ? (
+            <div className="bg-white border border-[#e5e7eb] rounded-xl p-6 text-[12px] text-[#6b7280]">
+              加载 AI 配置...
+            </div>
+          ) : (
+            <div className="bg-white border border-[#e5e7eb] rounded-xl p-5 space-y-4">
+              <div>
+                <h2 className="text-[14px] font-semibold text-[#0f1117]">AI 配置</h2>
+                <p className="text-[11px] text-[#9ca3af] mt-0.5">
+                  配置模型与调用参数（GET/PUT /settings/ai-config）；API Key 加密存储，接口不回传明文
+                </p>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">调用模式</label>
+                <select
+                  value={aiMode}
+                  onChange={(event) => setAiMode(event.target.value)}
+                  className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                >
+                  <option value="http">http（真实 LLM）</option>
+                  <option value="mock">mock（本地模拟）</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">模型</label>
+                <input
+                  value={aiModel}
+                  onChange={(event) => setAiModel(event.target.value)}
+                  list="ai-model-presets"
+                  placeholder="如 deepseek-chat"
+                  className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                />
+                <datalist id="ai-model-presets">
+                  <option value="deepseek-chat" />
+                  <option value="gpt-compatible" />
+                  <option value="qwen" />
+                </datalist>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">Temperature</label>
+                  <input
+                    value={temperature}
+                    onChange={(event) => setTemperature(event.target.value)}
+                    className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">超时（秒）</label>
+                  <input
+                    value={aiTimeoutSeconds}
+                    onChange={(event) => setAiTimeoutSeconds(event.target.value)}
+                    className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">Base URL</label>
+                <input
+                  value={aiBaseUrl}
+                  onChange={(event) => setAiBaseUrl(event.target.value)}
+                  placeholder="https://api.deepseek.com"
+                  className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">API Key</label>
+                <input
+                  type="password"
+                  value={aiApiKey}
+                  onChange={(event) => setAiApiKey(event.target.value)}
+                  placeholder={
+                    aiHasApiKey
+                      ? '已保存密钥；留空则沿用，填写则覆盖更新'
+                      : '填写 API Key（保存后加密入库）'
+                  }
+                  className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                  autoComplete="new-password"
+                />
+              </div>
+
+              <button
+                type="button"
+                disabled={savingAi}
+                onClick={() => void handleSaveAiConfig()}
+                className="px-4 py-2 text-[12px] font-semibold bg-[#2563eb] text-white rounded-lg hover:bg-[#1d4ed8] disabled:opacity-50"
+              >
+                {savingAi ? '保存中...' : '保存配置'}
+              </button>
+
+              <div className="text-[11px] text-[#9ca3af] pt-2 border-t border-[#f3f4f6]">
+                Worker 通过内部接口拉取运行时配置；约 30 秒缓存刷新。深链 /settings?tab=ai
+              </div>
+            </div>
+          )}
         </div>
       ) : null}
 

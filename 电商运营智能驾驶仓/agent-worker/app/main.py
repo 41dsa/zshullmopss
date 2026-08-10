@@ -7,6 +7,7 @@ from app.agents.product_diagnose import diagnose_product
 from app.agents.product_optimize import optimize_from_diagnosis
 from app.config import get_settings
 from app.llm.client import LlmClient
+from app.llm.runtime_settings import settings_with_ai_config
 from app.orchestrator import Orchestrator
 from app.security import require_internal_token
 from app.tools.registry import list_allowed_tools
@@ -31,10 +32,11 @@ def get_orchestrator() -> Orchestrator:
 
 @app.get("/health")
 async def health() -> dict:
-    settings = get_settings()
+    settings = await settings_with_ai_config(get_settings())
     return {
         "status": "ok",
         "llmMode": settings.llm_mode,
+        "llmModel": settings.llm_model,
         "service": "agent-worker",
     }
 
@@ -47,7 +49,7 @@ async def tools() -> dict:
 @app.post("/v1/diagnose", dependencies=[Depends(require_internal_token)])
 async def diagnose(body: ScaffoldRequest) -> dict:
     """真实诊断：拉商品数据 + LLM（mock/http）结构化落库前结果。"""
-    settings = get_settings()
+    settings = await settings_with_ai_config(get_settings())
     payload = body.payload or {}
     product_id = payload.get("productId") or payload.get("product_id")
     if product_id is None:
@@ -70,7 +72,7 @@ async def diagnose(body: ScaffoldRequest) -> dict:
 @app.post("/v1/optimize", dependencies=[Depends(require_internal_token)])
 async def optimize(body: ScaffoldRequest) -> dict:
     """基于诊断结构化生成优化方案。"""
-    settings = get_settings()
+    settings = await settings_with_ai_config(get_settings())
     payload = body.payload or {}
     try:
         return await optimize_from_diagnosis(settings, LlmClient(settings), payload)
@@ -85,7 +87,7 @@ async def optimize(body: ScaffoldRequest) -> dict:
 
 @app.post("/v1/assistant", dependencies=[Depends(require_internal_token)])
 async def assistant(body: ScaffoldRequest, orchestrator: Orchestrator = Depends(get_orchestrator)) -> dict:
-    settings = get_settings()
+    settings = await settings_with_ai_config(get_settings())
     try:
         return await run_assistant_chat(
             settings,
@@ -111,7 +113,7 @@ async def assistant(body: ScaffoldRequest, orchestrator: Orchestrator = Depends(
 @app.post("/v1/content", dependencies=[Depends(require_internal_token)])
 async def content(body: ScaffoldRequest) -> dict:
     """内容生成：MVP 支持 title 多候选；不发布到平台。"""
-    settings = get_settings()
+    settings = await settings_with_ai_config(get_settings())
     try:
         return await generate_content(settings, LlmClient(settings), body.payload or {})
     except Exception as exc:  # noqa: BLE001

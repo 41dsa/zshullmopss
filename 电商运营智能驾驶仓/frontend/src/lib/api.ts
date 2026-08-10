@@ -192,6 +192,80 @@ export async function savePlatformConnection(body: {
   })
 }
 
+export interface AiConfigListItem {
+  configKey: string
+  configValueMasked: string
+  description: string | null
+  hasValue: boolean
+}
+
+export interface AiConfigFormValues {
+  mode: string
+  model: string
+  temperature: string
+  baseUrl: string
+  apiKey: string
+  timeoutSeconds: string
+  hasApiKey: boolean
+}
+
+function mapAiConfigListToForm(list: AiConfigListItem[]): AiConfigFormValues {
+  const byKey = Object.fromEntries(list.map((item) => [item.configKey, item]))
+  return {
+    mode: byKey['llm.mode']?.configValueMasked || 'http',
+    model: byKey['llm.model']?.configValueMasked || 'deepseek-chat',
+    temperature: byKey['llm.temperature']?.configValueMasked || '0.3',
+    baseUrl: byKey['llm.base_url']?.configValueMasked || '',
+    apiKey: '',
+    timeoutSeconds: byKey['llm.timeout_seconds']?.configValueMasked || '30',
+    hasApiKey: Boolean(byKey['llm.api_key']?.hasValue),
+  }
+}
+
+export async function fetchAiConfig(): Promise<AiConfigFormValues> {
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      mode: 'http',
+      model: 'deepseek-chat',
+      temperature: '0.3',
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: '',
+      timeoutSeconds: '30',
+      hasApiKey: true,
+    }
+  }
+  const result = await request<{ list: AiConfigListItem[] }>('/api/v1/settings/ai-config')
+  return mapAiConfigListToForm(result.list)
+}
+
+export async function saveAiConfig(values: {
+  mode: string
+  model: string
+  temperature: string
+  baseUrl: string
+  apiKey?: string
+  timeoutSeconds: string
+}): Promise<{ success: true }> {
+  if (USE_MOCK) {
+    await delay(300)
+    return { success: true }
+  }
+  return request<{ success: true }>('/api/v1/settings/ai-config', {
+    method: 'PUT',
+    body: JSON.stringify({
+      items: [
+        { configKey: 'llm.mode', configValue: values.mode },
+        { configKey: 'llm.model', configValue: values.model },
+        { configKey: 'llm.temperature', configValue: values.temperature },
+        { configKey: 'llm.base_url', configValue: values.baseUrl },
+        { configKey: 'llm.timeout_seconds', configValue: values.timeoutSeconds },
+        { configKey: 'llm.api_key', configValue: values.apiKey ?? '' },
+      ],
+    }),
+  })
+}
+
 export interface PlatformSyncJobView {
   jobId: number
   status: string

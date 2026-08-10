@@ -55,4 +55,5 @@ curl -s -X POST http://127.0.0.1:8000/v1/assistant \
 
 - 仅内网暴露；鉴权头 `x-internal-token` 与 Nest 配置一致并轮换
 - `LLM_MODE=http` 时配置真实 `LLM_BASE_URL` / `LLM_API_KEY`
+- 也可在系统设置「AI 配置」写入 `ai_config`；Worker 每次调用前拉取 Nest `GET /settings/ai-config/runtime`（约 30 秒缓存），失败则回退 `.env`
 - 禁止注册改商品/调价/投广告类 Tool（见 `app/tools/registry.py`）

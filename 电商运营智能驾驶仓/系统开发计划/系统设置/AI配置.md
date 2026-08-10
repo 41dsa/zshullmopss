@@ -6,7 +6,7 @@
 | 功能 | AI配置 |
 | 优先级 | P1 |
 | 建议周次 | W4–W5 |
-| 状态 | 未开始 |
+| 状态 | Done |
 | 对齐 | ai_config；GET/PUT settings/ai-config |
 
 ---
@@ -65,5 +65,8 @@
 
 ## 7. 完成记录
 
-- Done：
+- Done：验收通过
 - 摘要：
+  - 后端：`GET/PUT /settings/ai-config`（admin，密钥脱敏/加密）；`GET /settings/ai-config/runtime`（内部 Token，Worker 明文拉取）
+  - 前端：设置 → AI 配置对接真实 API；深链 `?tab=ai`
+  - Worker：调用前合并 Nest 运行时配置（约 30 秒缓存），失败回退 `.env`
