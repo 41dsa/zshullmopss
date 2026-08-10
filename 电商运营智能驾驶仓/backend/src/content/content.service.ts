@@ -17,8 +17,14 @@ import { ContentItem } from './entities/content-item.entity';
 export const TITLE_CANDIDATE_COUNT = 3;
 /** 卖点列表约定数量（PRD 核心卖点列表） */
 export const SELLING_POINT_COUNT = 5;
+/** 15 秒短视频分镜时间轴（验收：三段齐全） */
+export const VIDEO_SCRIPT_SEGMENTS = [
+  { timeRange: '0-3', label: '开场钩子' },
+  { timeRange: '3-10', label: '卖点展示' },
+  { timeRange: '10-15', label: '转化收口' },
+] as const;
 
-export type SupportedContentType = 'title' | 'selling_point';
+export type SupportedContentType = 'title' | 'selling_point' | 'video_script';
 
 export interface ContentItemView {
   id: number;
@@ -43,6 +49,7 @@ interface AgentContentPayload {
   contentType?: string;
   titles?: unknown;
   sellingPoints?: unknown;
+  segments?: unknown;
   llm?: { mode?: string };
 }
 
@@ -65,7 +72,7 @@ export class ContentService {
   ) {}
 
   /**
-   * 生成内容并落库。支持 title / selling_point；不调用任何平台发布接口。
+   * 生成内容并落库。支持 title / selling_point / video_script；不调用任何平台发布接口。
    */
   async generate(
     userId: number,
@@ -76,9 +83,13 @@ export class ContentService {
     },
   ): Promise<GenerateContentResult> {
     const contentType = body.contentType as SupportedContentType;
-    if (contentType !== 'title' && contentType !== 'selling_point') {
+    if (
+      contentType !== 'title' &&
+      contentType !== 'selling_point' &&
+      contentType !== 'video_script'
+    ) {
       throw new BadRequestException(
-        `暂不支持 contentType=${body.contentType}，当前支持 title / selling_point`,
+        `暂不支持 contentType=${body.contentType}，当前支持 title / selling_point / video_script`,
       );
     }
 
@@ -104,11 +115,14 @@ export class ContentService {
     }
 
     const source = diagnosisReportId ? 'diagnosis_plan' : 'content_center';
-    const expectedCount =
-      contentType === 'title' ? TITLE_CANDIDATE_COUNT : SELLING_POINT_COUNT;
     let texts: string[] = [];
     let llmMode: string | null = null;
-    const label = contentType === 'title' ? '标题' : '卖点';
+    const label =
+      contentType === 'title'
+        ? '标题'
+        : contentType === 'selling_point'
+          ? '卖点'
+          : '短视频脚本';
 
     try {
       const raw = (await this.agentWorkerClient.invoke('content', {
@@ -126,16 +140,21 @@ export class ContentService {
         throw new Error(raw.message || '内容生成失败');
       }
 
-      texts =
-        contentType === 'title'
-          ? normalizeStringList(raw.titles)
-          : normalizeStringList(raw.sellingPoints);
-      if (texts.length < expectedCount) {
-        throw new Error(
-          `${label}不足 ${expectedCount} 条（实际 ${texts.length}）`,
+      if (contentType === 'title') {
+        texts = takeStringList(
+          normalizeStringList(raw.titles),
+          TITLE_CANDIDATE_COUNT,
+          label,
         );
+      } else if (contentType === 'selling_point') {
+        texts = takeStringList(
+          normalizeStringList(raw.sellingPoints),
+          SELLING_POINT_COUNT,
+          label,
+        );
+      } else {
+        texts = normalizeVideoScripts(raw.segments);
       }
-      texts = texts.slice(0, expectedCount);
       llmMode = raw.llm?.mode ?? null;
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -221,11 +240,66 @@ export class ContentService {
   }
 }
 
+function takeStringList(
+  values: string[],
+  expectedCount: number,
+  label: string,
+): string[] {
+  if (values.length < expectedCount) {
+    throw new Error(`${label}不足 ${expectedCount} 条（实际 ${values.length}）`);
+  }
+  return values.slice(0, expectedCount);
+}
+
 function normalizeStringList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value
     .map((item) => String(item ?? '').trim())
     .filter((item) => item.length > 0);
+}
+
+/**
+ * 校验 Agent 返回的三段分镜：必须覆盖 0-3 / 3-10 / 10-15，按时间轴顺序落库文案。
+ */
+function normalizeVideoScripts(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    throw new Error('短视频脚本缺少 segments 数组');
+  }
+
+  const byRange = new Map<string, string>();
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue;
+    const row = item as { timeRange?: unknown; script?: unknown; text?: unknown };
+    const timeRange = normalizeTimeRange(row.timeRange);
+    const script = String(row.script ?? row.text ?? '').trim();
+    if (!timeRange || !script) continue;
+    byRange.set(timeRange, script);
+  }
+
+  const scripts: string[] = [];
+  for (const segment of VIDEO_SCRIPT_SEGMENTS) {
+    const script = byRange.get(segment.timeRange);
+    if (!script) {
+      throw new Error(
+        `短视频脚本缺少分镜 ${segment.timeRange}（${segment.label}）`,
+      );
+    }
+    scripts.push(script);
+  }
+  return scripts;
+}
+
+function normalizeTimeRange(value: unknown): string | null {
+  const raw = String(value ?? '')
+    .trim()
+    .replace(/秒/g, '')
+    .replace(/–/g, '-')
+    .replace(/—/g, '-')
+    .replace(/\s+/g, '');
+  if (raw === '0-3' || raw === '0~3') return '0-3';
+  if (raw === '3-10' || raw === '3~10') return '3-10';
+  if (raw === '10-15' || raw === '10~15') return '10-15';
+  return null;
 }
 
 function toContentView(row: ContentItem): ContentItemView {

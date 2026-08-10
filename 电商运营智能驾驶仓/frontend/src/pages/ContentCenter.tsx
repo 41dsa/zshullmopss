@@ -9,7 +9,14 @@ import {
 } from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
 
-type ContentTab = Extract<ContentTypeCode, 'title' | 'selling_point'>
+type ContentTab = Extract<ContentTypeCode, 'title' | 'selling_point' | 'video_script'>
+
+/** 与 Nest VIDEO_SCRIPT_SEGMENTS 对齐：按 variantNo 展示时间轴 */
+const VIDEO_SEGMENT_META = [
+  { timeRange: '0–3秒', label: '开场钩子' },
+  { timeRange: '3–10秒', label: '卖点展示' },
+  { timeRange: '10–15秒', label: '转化收口' },
+] as const
 
 const TABS: Array<{ id: ContentTab; label: string; hint: string; action: string }> = [
   {
@@ -24,10 +31,32 @@ const TABS: Array<{ id: ContentTab; label: string; hint: string; action: string 
     hint: '生成核心卖点列表，支持单条或全部复制；已保存并关联商品，不会自动发布。',
     action: '生成卖点',
   },
+  {
+    id: 'video_script',
+    label: '短视频脚本',
+    hint: '生成 15 秒分镜（0–3 / 3–10 / 10–15），按时间轴展示，支持单段或整份复制。',
+    action: '生成脚本',
+  },
 ]
 
+function segmentMeta(variantNo: number) {
+  return VIDEO_SEGMENT_META[variantNo - 1] ?? {
+    timeRange: `分镜 ${variantNo}`,
+    label: '脚本',
+  }
+}
+
+function formatVideoScriptCopy(items: ContentItemView[]): string {
+  return items
+    .map((item) => {
+      const meta = segmentMeta(item.variantNo)
+      return `【${meta.timeRange} · ${meta.label}】\n${item.contentText}`
+    })
+    .join('\n\n')
+}
+
 /**
- * 内容中心：标题 / 卖点生成。
+ * 内容中心：标题 / 卖点 / 短视频脚本生成。
  * 选择商品 → 生成 → 复制；落库关联商品，不自动发布。
  */
 export default function ContentCenter() {
@@ -116,8 +145,19 @@ export default function ContentCenter() {
 
   const copyAll = async () => {
     if (items.length === 0) return
+    if (activeTab === 'video_script') {
+      await copyText(formatVideoScriptCopy(items), '整份脚本')
+      return
+    }
     const joined = items.map((item, index) => `${index + 1}. ${item.contentText}`).join('\n')
-    await copyText(joined, '全部卖点')
+    await copyText(joined, activeTab === 'selling_point' ? '全部卖点' : '全部标题')
+  }
+
+  const itemBadge = (item: ContentItemView) => {
+    if (activeTab === 'title') return `候选 ${item.variantNo}`
+    if (activeTab === 'selling_point') return `卖点 ${item.variantNo}`
+    const meta = segmentMeta(item.variantNo)
+    return `${meta.timeRange} · ${meta.label}`
   }
 
   return (
@@ -199,13 +239,13 @@ export default function ContentCenter() {
           >
             {generating ? '生成中…' : tabMeta.action}
           </button>
-          {activeTab === 'selling_point' && items.length > 0 ? (
+          {(activeTab === 'selling_point' || activeTab === 'video_script') && items.length > 0 ? (
             <button
               type="button"
               onClick={() => void copyAll()}
               className="text-[12px] px-3 py-2 rounded-md border border-[#e5e7eb] text-[#374151] hover:bg-[#f9fafb]"
             >
-              复制全部
+              {activeTab === 'video_script' ? '复制整份' : '复制全部'}
             </button>
           ) : null}
         </div>
@@ -221,51 +261,86 @@ export default function ContentCenter() {
         {copyHint ? <div className="text-[12px] text-[#059669]">{copyHint}</div> : null}
       </div>
 
-      <div className="space-y-3">
-        {items.length === 0 && !generating ? (
-          <div className="bg-white border border-[#e5e7eb] rounded-xl p-10 text-center text-[13px] text-[#9ca3af]">
-            选择商品后点击「{tabMeta.action}」
+      {activeTab === 'video_script' && items.length > 0 ? (
+        <div className="bg-white border border-[#e5e7eb] rounded-xl p-4">
+          <div className="text-[12px] font-semibold text-[#0f1117] mb-3">15 秒时间轴</div>
+          <div className="relative pl-4 space-y-0">
+            <div className="absolute left-[7px] top-2 bottom-2 w-px bg-[#dbeafe]" aria-hidden />
+            {items.map((item) => {
+              const meta = segmentMeta(item.variantNo)
+              return (
+                <div key={item.id} className="relative pb-4 last:pb-0">
+                  <div className="absolute left-[-13px] top-1.5 w-2.5 h-2.5 rounded-full bg-[#2563eb] border-2 border-white shadow-sm" />
+                  <div className="flex items-start justify-between gap-2 mb-1.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] font-semibold text-[#2563eb] bg-[#eff6ff] px-2 py-0.5 rounded">
+                        {meta.timeRange}
+                      </span>
+                      <span className="text-[12px] font-medium text-[#0f1117]">{meta.label}</span>
+                      <span className="text-[10px] text-[#9ca3af]">已保存 · id {item.id}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyText(
+                          `【${meta.timeRange} · ${meta.label}】\n${item.contentText}`,
+                          meta.label,
+                        )
+                      }
+                      className="text-[11px] font-medium px-3 py-1.5 rounded-md border border-[#e5e7eb] text-[#374151] hover:bg-[#f8f9fa] shrink-0"
+                    >
+                      复制
+                    </button>
+                  </div>
+                  <p className="text-[13px] text-[#0f1117] leading-relaxed whitespace-pre-wrap pl-1">
+                    {item.contentText}
+                  </p>
+                  <div className="mt-1.5 text-[10px] text-[#9ca3af] pl-1">
+                    {formatDateTime(item.createdAt)} · 来源 {item.source}
+                  </div>
+                </div>
+              )
+            })}
           </div>
-        ) : null}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {items.length === 0 && !generating ? (
+            <div className="bg-white border border-[#e5e7eb] rounded-xl p-10 text-center text-[13px] text-[#9ca3af]">
+              选择商品后点击「{tabMeta.action}」
+            </div>
+          ) : null}
 
-        {items.map((item) => (
-          <div
-            key={item.id}
-            className="bg-white border border-[#e5e7eb] rounded-xl p-4 hover:border-[#bfdbfe] transition-colors"
-          >
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-semibold text-[#2563eb] bg-[#eff6ff] px-2 py-0.5 rounded">
-                  {activeTab === 'title' ? `候选 ${item.variantNo}` : `卖点 ${item.variantNo}`}
-                </span>
-                <span className="text-[10px] text-[#9ca3af]">已保存 · id {item.id}</span>
+          {items.map((item) => (
+            <div
+              key={item.id}
+              className="bg-white border border-[#e5e7eb] rounded-xl p-4 hover:border-[#bfdbfe] transition-colors"
+            >
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-semibold text-[#2563eb] bg-[#eff6ff] px-2 py-0.5 rounded">
+                    {itemBadge(item)}
+                  </span>
+                  <span className="text-[10px] text-[#9ca3af]">已保存 · id {item.id}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void copyText(item.contentText, itemBadge(item))}
+                  className="text-[11px] font-medium px-3 py-1.5 rounded-md border border-[#e5e7eb] text-[#374151] hover:bg-[#f8f9fa]"
+                >
+                  复制
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  void copyText(
-                    item.contentText,
-                    activeTab === 'title' ? `标题 ${item.variantNo}` : `卖点 ${item.variantNo}`,
-                  )
-                }
-                className="text-[11px] font-medium px-3 py-1.5 rounded-md border border-[#e5e7eb] text-[#374151] hover:bg-[#f8f9fa]"
-              >
-                复制
-              </button>
+              <p className="text-[13px] text-[#0f1117] leading-relaxed whitespace-pre-wrap">
+                {item.contentText}
+              </p>
+              <div className="mt-2 text-[10px] text-[#9ca3af]">
+                {formatDateTime(item.createdAt)} · 来源 {item.source}
+              </div>
             </div>
-            <p className="text-[13px] text-[#0f1117] leading-relaxed whitespace-pre-wrap">
-              {item.contentText}
-            </p>
-            <div className="mt-2 text-[10px] text-[#9ca3af]">
-              {formatDateTime(item.createdAt)} · 来源 {item.source}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <div className="text-[11px] text-[#9ca3af] px-1">
-        短视频脚本等类型将在后续功能开放。
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

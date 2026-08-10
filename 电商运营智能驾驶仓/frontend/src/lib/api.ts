@@ -1305,7 +1305,7 @@ export interface GenerateContentResult {
   llmMode: string | null
 }
 
-/** 生成内容候选并落库；MVP 仅 title，不发布到平台 */
+/** 生成内容候选并落库；支持 title / selling_point / video_script，不发布到平台 */
 export async function generateContent(body: {
   productId: number
   contentType: ContentTypeCode
@@ -1314,6 +1314,27 @@ export async function generateContent(body: {
   if (USE_MOCK) {
     await delay(400)
     const now = new Date().toISOString()
+    if (body.contentType === 'video_script') {
+      const segments = [
+        { label: '0–3秒 · 开场钩子', text: `开场钩子：商品#${body.productId} 抓住注意力` },
+        { label: '3–10秒 · 卖点展示', text: `卖点展示：商品#${body.productId} 核心卖点口述` },
+        { label: '10–15秒 · 转化收口', text: `转化收口：引导下单，商品#${body.productId}` },
+      ]
+      return {
+        items: segments.map((segment, index) => ({
+          id: Math.floor(Math.random() * 10000) + index + 1,
+          productId: body.productId,
+          contentType: body.contentType,
+          contentText: segment.text,
+          variantNo: index + 1,
+          source: 'content_center',
+          diagnosisReportId: body.diagnosisReportId ?? null,
+          createdBy: 1,
+          createdAt: now,
+        })),
+        llmMode: 'mock',
+      }
+    }
     const count = body.contentType === 'selling_point' ? 5 : 3
     const label = body.contentType === 'selling_point' ? '模拟卖点' : '模拟标题候选'
     return {

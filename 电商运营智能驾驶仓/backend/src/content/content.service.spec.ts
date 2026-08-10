@@ -10,6 +10,7 @@ import {
   ContentService,
   SELLING_POINT_COUNT,
   TITLE_CANDIDATE_COUNT,
+  VIDEO_SCRIPT_SEGMENTS,
 } from './content.service';
 import { ContentItem } from './entities/content-item.entity';
 
@@ -133,9 +134,46 @@ describe('ContentService', () => {
     );
   });
 
+  it('generates and persists video script timeline segments', async () => {
+    productRepository.findOne.mockResolvedValue({
+      id: '7',
+      productName: '冰丝防晒衣',
+    } as Product);
+    agentWorkerClient.invoke.mockResolvedValue({
+      status: 'ok',
+      contentType: 'video_script',
+      segments: [
+        { timeRange: '10-15', script: '收口：点击下方下单' },
+        { timeRange: '0-3', script: '开场：夏天出门还怕晒吗？' },
+        { timeRange: '3-10', script: '展示：UPF50+ 冰感透气' },
+      ],
+      llm: { mode: 'mock' },
+    });
+
+    const result = await service.generate(3, {
+      productId: 7,
+      contentType: 'video_script',
+    });
+
+    expect(result.items).toHaveLength(VIDEO_SCRIPT_SEGMENTS.length);
+    expect(result.items[0]?.contentType).toBe('video_script');
+    expect(result.items.map((item) => item.contentText)).toEqual([
+      '开场：夏天出门还怕晒吗？',
+      '展示：UPF50+ 冰感透气',
+      '收口：点击下方下单',
+    ]);
+    expect(result.items.map((item) => item.variantNo)).toEqual([1, 2, 3]);
+    expect(auditLogRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'content.generate.video_script',
+        success: true,
+      }),
+    );
+  });
+
   it('rejects unsupported contentType', async () => {
     await expect(
-      service.generate(1, { productId: 1, contentType: 'video_script' }),
+      service.generate(1, { productId: 1, contentType: 'description' }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(agentWorkerClient.invoke).not.toHaveBeenCalled();
   });
@@ -160,6 +198,26 @@ describe('ContentService', () => {
 
     await expect(
       service.generate(3, { productId: 7, contentType: 'selling_point' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(contentRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('rejects video_script when a timeline segment is missing', async () => {
+    productRepository.findOne.mockResolvedValue({
+      id: '7',
+      productName: '测试',
+    } as Product);
+    agentWorkerClient.invoke.mockResolvedValue({
+      status: 'ok',
+      segments: [
+        { timeRange: '0-3', script: '只有开场' },
+        { timeRange: '3-10', script: '只有中段' },
+      ],
+      llm: { mode: 'http' },
+    });
+
+    await expect(
+      service.generate(3, { productId: 7, contentType: 'video_script' }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(contentRepository.save).not.toHaveBeenCalled();
   });
