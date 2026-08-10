@@ -6,8 +6,11 @@ import {
   fetchTasks,
   fetchUsers,
   getStoredUser,
+  patchTask,
+  patchTaskStep,
   USE_MOCK,
   type MemberUser,
+  type OpsTaskStepView,
   type OpsTaskView,
   type TaskStatsView,
 } from '@/lib/api'
@@ -23,9 +26,19 @@ interface BoardTask {
   assignee: string
   dueDate: string
   status: BoardStatus
+  apiStatus: Exclude<ApiStatus, ''>
+  progressPercent: number
+  steps: OpsTaskStepView[]
   aiGenerated: boolean
   tags: string[]
   source: string
+}
+
+function boardToApiStatus(status: BoardStatus): Exclude<ApiStatus, ''> {
+  if (status === 'inprogress') return 'in_progress'
+  if (status === 'review') return 'pending_review'
+  if (status === 'done') return 'done'
+  return 'todo'
 }
 
 const columns: { id: BoardStatus; label: string; color: string; apiStatus: ApiStatus }[] = [
@@ -53,6 +66,9 @@ function mapApiPriority(priority: string): '高' | '中' | '低' {
 function mapApiTask(task: OpsTaskView, usersById: Map<number, MemberUser>): BoardTask {
   const user = task.assigneeId == null ? null : usersById.get(task.assigneeId)
   const assigneeLabel = user?.displayName?.slice(0, 1) || (task.assigneeId == null ? '—' : String(task.assigneeId))
+  const apiStatus = (['todo', 'in_progress', 'pending_review', 'done'].includes(task.status)
+    ? task.status
+    : 'todo') as Exclude<ApiStatus, ''>
   return {
     id: task.id,
     title: task.title,
@@ -61,6 +77,9 @@ function mapApiTask(task: OpsTaskView, usersById: Map<number, MemberUser>): Boar
     assignee: assigneeLabel,
     dueDate: task.dueAt ? new Date(task.dueAt).toLocaleString('zh-CN') : '未设截止',
     status: mapApiStatus(task.status),
+    apiStatus,
+    progressPercent: task.progressPercent,
+    steps: task.steps ?? [],
     aiGenerated: task.source !== 'manual',
     tags: [task.source],
     source: task.source,
@@ -81,8 +100,10 @@ export default function TaskCenter() {
   const [statusFilter, setStatusFilter] = useState<ApiStatus>('')
   const [sourceFilter, setSourceFilter] = useState('')
   const [dragId, setDragId] = useState<number | null>(null)
+  const [expandedId, setExpandedId] = useState<number | null>(focusTaskId)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [actionError, setActionError] = useState('')
   const [showCreate, setShowCreate] = useState(false)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState('')
@@ -155,9 +176,39 @@ export default function TaskCenter() {
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }, [focusTaskId, tasks])
 
-  const moveTask = (id: number, status: BoardStatus) => {
-    setTasks((prev) => prev.map((task) => (task.id === id ? { ...task, status } : task)))
+  async function moveTask(id: number, status: BoardStatus) {
+    const target = boardToApiStatus(status)
+    const current = tasks.find((task) => task.id === id)
     setDragId(null)
+    if (!current || current.apiStatus === target) return
+    setActionError('')
+    try {
+      const updated = await patchTask(id, { status: target })
+      const map = new Map(users.map((user) => [user.id, user]))
+      setTasks((prev) =>
+        prev.map((task) => (task.id === id ? mapApiTask(updated, map) : task)),
+      )
+      const scope = canTeamScope ? 'team' : 'self'
+      setStats(await fetchTaskStats(scope))
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '状态更新失败')
+      await reload()
+    }
+  }
+
+  async function toggleStep(taskId: number, stepId: number, isDone: boolean) {
+    setActionError('')
+    try {
+      const result = await patchTaskStep(taskId, stepId, isDone)
+      const map = new Map(users.map((user) => [user.id, user]))
+      setTasks((prev) =>
+        prev.map((task) => (task.id === taskId ? mapApiTask(result.task, map) : task)),
+      )
+      const scope = canTeamScope ? 'team' : 'self'
+      setStats(await fetchTaskStats(scope))
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '步骤更新失败')
+    }
   }
 
   const columnTasks = (status: BoardStatus) => tasks.filter((task) => task.status === status)
@@ -273,6 +324,9 @@ export default function TaskCenter() {
       {error ? (
         <div className="text-[12px] text-[#dc2626] bg-[#fff1f2] border border-[#fecaca] rounded-lg px-3 py-2">{error}</div>
       ) : null}
+      {actionError ? (
+        <div className="text-[12px] text-[#dc2626] bg-[#fff1f2] border border-[#fecaca] rounded-lg px-3 py-2">{actionError}</div>
+      ) : null}
 
       <div className="grid grid-cols-4 gap-3">
         {columns.map((col) => {
@@ -281,7 +335,9 @@ export default function TaskCenter() {
             <div
               key={col.id}
               onDragOver={(event) => event.preventDefault()}
-              onDrop={() => dragId !== null && moveTask(dragId, col.id)}
+              onDrop={() => {
+                if (dragId !== null) void moveTask(dragId, col.id)
+              }}
               className="bg-[#f8f9fa] rounded-xl p-3 min-h-[400px]"
             >
               <div className="flex items-center justify-between mb-3">
@@ -301,7 +357,7 @@ export default function TaskCenter() {
                     draggable
                     onDragStart={() => setDragId(task.id)}
                     className={`bg-white border rounded-lg p-3 cursor-grab active:cursor-grabbing hover:shadow-sm transition-all ${
-                      focusTaskId === task.id
+                      focusTaskId === task.id || expandedId === task.id
                         ? 'border-[#2563eb] ring-2 ring-[#bfdbfe]'
                         : col.id === 'review'
                           ? 'border-[#fde68a]'
@@ -322,6 +378,7 @@ export default function TaskCenter() {
                         <span className="text-[9px] font-semibold" style={{ color: priorityColors[task.priority] }}>
                           {task.priority}
                         </span>
+                        <span className="text-[9px] text-[#9ca3af]">{task.progressPercent}%</span>
                       </div>
                       <div className="w-5 h-5 rounded-full bg-gradient-to-br from-[#2563eb] to-[#7c3aed] flex items-center justify-center text-white text-[8px] font-bold shrink-0">
                         {task.assignee}
@@ -339,6 +396,42 @@ export default function TaskCenter() {
                       </div>
                       <span className="text-[10px] text-[#9ca3af] shrink-0">{task.dueDate}</span>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId(expandedId === task.id ? null : task.id)}
+                      className="mt-2 text-[11px] text-[#2563eb] hover:underline"
+                    >
+                      {expandedId === task.id ? '收起步骤' : `步骤 ${task.steps.filter((s) => s.isDone).length}/${task.steps.length}`}
+                    </button>
+                    {expandedId === task.id ? (
+                      <div className="mt-2 pt-2 border-t border-[#f3f4f6] space-y-1.5">
+                        {task.steps.length === 0 ? (
+                          <div className="text-[11px] text-[#9ca3af]">暂无步骤</div>
+                        ) : (
+                          task.steps.map((step) => (
+                            <label key={step.id} className="flex items-start gap-2 text-[11px] text-[#374151] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                className="mt-0.5"
+                                checked={step.isDone}
+                                onChange={(event) => {
+                                  void toggleStep(task.id, step.id, event.target.checked)
+                                }}
+                              />
+                              <span className={step.isDone ? 'line-through text-[#9ca3af]' : ''}>
+                                {step.stepOrder}. {step.stepContent}
+                              </span>
+                            </label>
+                          ))
+                        )}
+                        <div className="h-1 bg-[#f3f4f6] rounded-full overflow-hidden mt-1">
+                          <div
+                            className="h-full bg-[#2563eb] rounded-full"
+                            style={{ width: `${task.progressPercent}%` }}
+                          />
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
                 ))}
               </div>

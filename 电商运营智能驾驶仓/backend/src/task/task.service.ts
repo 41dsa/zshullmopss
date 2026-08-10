@@ -9,6 +9,11 @@ import { DataSource, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { RequestUser } from '../auth/jwt.strategy';
 import { OpsTaskStep } from './entities/ops-task-step.entity';
 import { OpsTask } from './entities/ops-task.entity';
+import {
+  assertValidStatusTransition,
+  calcProgressPercent,
+  deriveStatusFromProgress,
+} from './task-state.machine';
 
 /** 业务日切时区（今日任务按此时区取自然日） */
 export const TASK_BUSINESS_TIMEZONE = 'Asia/Shanghai';
@@ -228,6 +233,97 @@ export class TaskService {
 
     return { taskId: Number(saved.id) };
   }
+
+  async updateTask(
+    user: RequestUser,
+    taskId: number,
+    body: {
+      status?: string;
+      assigneeId?: number;
+      dueAt?: string | null;
+      title?: string;
+      description?: string | null;
+    },
+  ): Promise<OpsTaskView> {
+    assertCanAccessTasks(user);
+    const task = await this.taskRepository.findOne({
+      where: { id: String(taskId) },
+      relations: { steps: true },
+    });
+    if (!task) {
+      throw new NotFoundException('任务不存在');
+    }
+    assertCanEditTask(user, task);
+
+    if (body.status != null && body.status !== task.status) {
+      assertValidStatusTransition(task.status, body.status);
+      assertCanSetStatus(user, task.status, body.status);
+      task.status = body.status;
+    }
+    if (body.title != null) {
+      task.title = body.title.trim().slice(0, 256);
+    }
+    if (body.description !== undefined) {
+      task.description = body.description?.trim() || null;
+    }
+    if (body.dueAt !== undefined) {
+      task.dueAt = body.dueAt ? new Date(body.dueAt) : null;
+    }
+    if (body.assigneeId != null) {
+      if (isSelfOnlyOperator(user.roleCodes) && body.assigneeId !== user.id) {
+        throw new ForbiddenException('只能将任务指派给自己');
+      }
+      task.assigneeId = String(body.assigneeId);
+    }
+
+    task.updatedAt = new Date();
+    await this.taskRepository.save(task);
+    return this.getTaskById(user, taskId);
+  }
+
+  async updateTaskStep(
+    user: RequestUser,
+    taskId: number,
+    stepId: number,
+    isDone: boolean,
+  ): Promise<{ task: OpsTaskView }> {
+    assertCanAccessTasks(user);
+
+    await this.dataSource.transaction(async (manager) => {
+      const taskRepo = manager.getRepository(OpsTask);
+      const stepRepo = manager.getRepository(OpsTaskStep);
+      const task = await taskRepo.findOne({
+        where: { id: String(taskId) },
+        relations: { steps: true },
+      });
+      if (!task) {
+        throw new NotFoundException('任务不存在');
+      }
+      assertCanEditTask(user, task);
+
+      const step = (task.steps ?? []).find((item) => Number(item.id) === stepId);
+      if (!step) {
+        throw new NotFoundException('步骤不存在');
+      }
+
+      step.isDone = isDone;
+      step.doneAt = isDone ? new Date() : null;
+      await stepRepo.save(step);
+
+      const steps = task.steps ?? [];
+      const progressPercent = calcProgressPercent(steps, task.status);
+      const nextStatus = deriveStatusFromProgress(task.status, progressPercent);
+      if (nextStatus !== task.status) {
+        assertValidStatusTransition(task.status, nextStatus);
+        task.status = nextStatus;
+      }
+      task.progressPercent = progressPercent;
+      task.updatedAt = new Date();
+      await taskRepo.save(task);
+    });
+
+    return { task: await this.getTaskById(user, taskId) };
+  }
 }
 
 function assertCanAccessTasks(user: RequestUser): void {
@@ -244,6 +340,26 @@ function assertCanViewTask(user: RequestUser, task: OpsTask): void {
     if (task.assigneeId == null || Number(task.assigneeId) !== user.id) {
       throw new ForbiddenException('只能查看自己的任务');
     }
+  }
+}
+
+function assertCanEditTask(user: RequestUser, task: OpsTask): void {
+  assertCanViewTask(user, task);
+  if (isSelfOnlyOperator(user.roleCodes)) {
+    if (task.assigneeId == null || Number(task.assigneeId) !== user.id) {
+      throw new ForbiddenException('只能更新自己负责的任务');
+    }
+  }
+}
+
+/** 进入 done / 从审核驳回，需主管或管理员 */
+function assertCanSetStatus(user: RequestUser, from: string, to: string): void {
+  const needsLead = to === 'done' || (from === 'pending_review' && to === 'in_progress');
+  if (!needsLead) {
+    return;
+  }
+  if (!user.roleCodes.includes('ops_lead') && !user.roleCodes.includes('admin')) {
+    throw new ForbiddenException('仅主管可审批通过或驳回');
   }
 }
 

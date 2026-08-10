@@ -4,6 +4,7 @@ import {
   Get,
   Param,
   ParseIntPipe,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
@@ -14,6 +15,8 @@ import { Roles } from '../common/auth/roles.decorator';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { ListTasksQueryDto } from './dto/list-tasks.query.dto';
 import { TaskStatsQueryDto } from './dto/task-stats.query.dto';
+import { UpdateTaskStepDto } from './dto/update-task-step.dto';
+import { UpdateTaskDto } from './dto/update-task.dto';
 import { TaskService } from './task.service';
 
 @Controller('tasks')
@@ -57,5 +60,26 @@ export class TaskController {
   @Roles('operator', 'ops_lead', 'admin')
   create(@CurrentUser() user: RequestUser, @Body() body: CreateTaskDto) {
     return this.taskService.createManualTask(user, body);
+  }
+
+  @Patch(':taskId')
+  @Roles('operator', 'ops_lead', 'admin')
+  update(
+    @CurrentUser() user: RequestUser,
+    @Param('taskId', ParseIntPipe) taskId: number,
+    @Body() body: UpdateTaskDto,
+  ) {
+    return this.taskService.updateTask(user, taskId, body);
+  }
+
+  @Patch(':taskId/steps/:stepId')
+  @Roles('operator', 'ops_lead', 'admin')
+  updateStep(
+    @CurrentUser() user: RequestUser,
+    @Param('taskId', ParseIntPipe) taskId: number,
+    @Param('stepId', ParseIntPipe) stepId: number,
+    @Body() body: UpdateTaskStepDto,
+  ) {
+    return this.taskService.updateTaskStep(user, taskId, stepId, body.isDone);
   }
 }

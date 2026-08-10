@@ -661,6 +661,55 @@ export async function createTask(body: {
   })
 }
 
+export async function patchTask(
+  taskId: number,
+  body: {
+    status?: 'todo' | 'in_progress' | 'pending_review' | 'done'
+    assigneeId?: number
+    dueAt?: string | null
+    title?: string
+    description?: string | null
+  },
+): Promise<OpsTaskView> {
+  if (USE_MOCK) {
+    await delay(200)
+    const found = MOCK_TODAY_TASKS.find((item) => item.id === taskId)
+    if (!found) throw new Error('任务不存在')
+    return { ...found, ...body, status: body.status ?? found.status }
+  }
+  return request<OpsTaskView>(`/api/v1/tasks/${taskId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  })
+}
+
+export async function patchTaskStep(
+  taskId: number,
+  stepId: number,
+  isDone: boolean,
+): Promise<{ task: OpsTaskView }> {
+  if (USE_MOCK) {
+    await delay(200)
+    const found = MOCK_TODAY_TASKS.find((item) => item.id === taskId)
+    if (!found) throw new Error('任务不存在')
+    const steps = found.steps.map((step) =>
+      step.id === stepId ? { ...step, isDone } : step,
+    )
+    const doneCount = steps.filter((step) => step.isDone).length
+    const progressPercent = steps.length === 0 ? 0 : Math.round((doneCount / steps.length) * 100)
+    let status = found.status
+    if (progressPercent >= 100) status = 'pending_review'
+    else if (progressPercent > 0 && status === 'todo') status = 'in_progress'
+    return {
+      task: { ...found, steps, progressPercent, status },
+    }
+  }
+  return request<{ task: OpsTaskView }>(`/api/v1/tasks/${taskId}/steps/${stepId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ isDone }),
+  })
+}
+
 export async function fetchProductData(productId: number): Promise<ProductDataView> {
   if (USE_MOCK) {
     await delay(200)
