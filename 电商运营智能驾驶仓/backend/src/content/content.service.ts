@@ -13,8 +13,12 @@ import { Product } from '../platform/entities/product.entity';
 import { AuditLog } from '../task/entities/audit-log.entity';
 import { ContentItem } from './entities/content-item.entity';
 
-/** 标题候选约定数量（验收：返回约定数量候选） */
+/** 标题候选约定数量 */
 export const TITLE_CANDIDATE_COUNT = 3;
+/** 卖点列表约定数量（PRD 核心卖点列表） */
+export const SELLING_POINT_COUNT = 5;
+
+export type SupportedContentType = 'title' | 'selling_point';
 
 export interface ContentItemView {
   id: number;
@@ -38,6 +42,7 @@ interface AgentContentPayload {
   message?: string;
   contentType?: string;
   titles?: unknown;
+  sellingPoints?: unknown;
   llm?: { mode?: string };
 }
 
@@ -60,8 +65,7 @@ export class ContentService {
   ) {}
 
   /**
-   * 生成内容并落库。MVP：仅 title，写入 TITLE_CANDIDATE_COUNT 条候选。
-   * 不调用任何平台发布接口。
+   * 生成内容并落库。支持 title / selling_point；不调用任何平台发布接口。
    */
   async generate(
     userId: number,
@@ -71,9 +75,10 @@ export class ContentService {
       diagnosisReportId?: number;
     },
   ): Promise<GenerateContentResult> {
-    if (body.contentType !== 'title') {
+    const contentType = body.contentType as SupportedContentType;
+    if (contentType !== 'title' && contentType !== 'selling_point') {
       throw new BadRequestException(
-        `暂不支持 contentType=${body.contentType}，当前仅支持 title`,
+        `暂不支持 contentType=${body.contentType}，当前支持 title / selling_point`,
       );
     }
 
@@ -99,15 +104,18 @@ export class ContentService {
     }
 
     const source = diagnosisReportId ? 'diagnosis_plan' : 'content_center';
-    let titles: string[] = [];
+    const expectedCount =
+      contentType === 'title' ? TITLE_CANDIDATE_COUNT : SELLING_POINT_COUNT;
+    let texts: string[] = [];
     let llmMode: string | null = null;
+    const label = contentType === 'title' ? '标题' : '卖点';
 
     try {
       const raw = (await this.agentWorkerClient.invoke('content', {
         sceneCode: 'content',
         payload: {
           productId: Number(product.id),
-          contentType: 'title',
+          contentType,
           diagnosisReportId: diagnosisReportId
             ? Number(diagnosisReportId)
             : null,
@@ -118,37 +126,41 @@ export class ContentService {
         throw new Error(raw.message || '内容生成失败');
       }
 
-      titles = normalizeTitles(raw.titles);
-      if (titles.length < TITLE_CANDIDATE_COUNT) {
+      texts =
+        contentType === 'title'
+          ? normalizeStringList(raw.titles)
+          : normalizeStringList(raw.sellingPoints);
+      if (texts.length < expectedCount) {
         throw new Error(
-          `标题候选不足 ${TITLE_CANDIDATE_COUNT} 条（实际 ${titles.length}）`,
+          `${label}不足 ${expectedCount} 条（实际 ${texts.length}）`,
         );
       }
-      titles = titles.slice(0, TITLE_CANDIDATE_COUNT);
+      texts = texts.slice(0, expectedCount);
       llmMode = raw.llm?.mode ?? null;
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       this.logger.warn(
-        `content generate failed product=${product.id}: ${errorMessage}`,
+        `content generate failed product=${product.id} type=${contentType}: ${errorMessage}`,
       );
       await this.writeSideEffects({
         userId,
         productId: product.id,
+        contentType,
         success: false,
-        inputSummary: `productId=${body.productId};contentType=title;diagnosisReportId=${
+        inputSummary: `productId=${body.productId};contentType=${contentType};diagnosisReportId=${
           body.diagnosisReportId ?? 'n/a'
         }`,
         outputSummary: `error=${errorMessage.slice(0, 400)}`,
         refId: null,
       });
-      throw new BadRequestException(`标题生成失败：${errorMessage}`);
+      throw new BadRequestException(`${label}生成失败：${errorMessage}`);
     }
 
     const saved = await this.contentRepository.save(
-      titles.map((text, index) =>
+      texts.map((text, index) =>
         this.contentRepository.create({
           productId: product.id,
-          contentType: 'title',
+          contentType,
           contentText: text.slice(0, 2000),
           variantNo: index + 1,
           source,
@@ -163,8 +175,9 @@ export class ContentService {
     await this.writeSideEffects({
       userId,
       productId: product.id,
+      contentType,
       success: true,
-      inputSummary: `productId=${body.productId};contentType=title;diagnosisReportId=${
+      inputSummary: `productId=${body.productId};contentType=${contentType};diagnosisReportId=${
         body.diagnosisReportId ?? 'n/a'
       }`,
       outputSummary: `count=${items.length};firstId=${firstId};source=${source};llm=${llmMode ?? 'n/a'}`,
@@ -177,16 +190,18 @@ export class ContentService {
   private async writeSideEffects(params: {
     userId: number;
     productId: string;
+    contentType: SupportedContentType;
     success: boolean;
     inputSummary: string;
     outputSummary: string;
     refId: string | null;
   }): Promise<void> {
+    const action = `content.generate.${params.contentType}`;
     await this.operationLogRepository.save(
       this.operationLogRepository.create({
         productId: params.productId,
         operatorId: String(params.userId),
-        actionType: 'content.generate.title',
+        actionType: action,
         actionDetail: params.outputSummary.slice(0, 512),
         refId: params.refId,
       }),
@@ -194,7 +209,7 @@ export class ContentService {
     await this.auditLogRepository.save(
       this.auditLogRepository.create({
         userId: String(params.userId),
-        action: 'content.generate.title',
+        action,
         module: 'content',
         traceId: null,
         inputSummary: params.inputSummary,
@@ -206,7 +221,7 @@ export class ContentService {
   }
 }
 
-function normalizeTitles(value: unknown): string[] {
+function normalizeStringList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value
     .map((item) => String(item ?? '').trim())

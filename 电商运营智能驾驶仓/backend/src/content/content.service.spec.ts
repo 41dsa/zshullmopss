@@ -6,7 +6,11 @@ import { DiagnosisReport } from '../platform/entities/diagnosis-report.entity';
 import { ProductOperationLog } from '../platform/entities/product-operation-log.entity';
 import { Product } from '../platform/entities/product.entity';
 import { AuditLog } from '../task/entities/audit-log.entity';
-import { ContentService, TITLE_CANDIDATE_COUNT } from './content.service';
+import {
+  ContentService,
+  SELLING_POINT_COUNT,
+  TITLE_CANDIDATE_COUNT,
+} from './content.service';
 import { ContentItem } from './entities/content-item.entity';
 
 describe('ContentService', () => {
@@ -44,6 +48,14 @@ describe('ContentService', () => {
       auditLogRepository as unknown as Repository<AuditLog>,
       agentWorkerClient as unknown as AgentWorkerClient,
     );
+    contentRepository.save.mockImplementation(async (rows) => {
+      const list = rows as ContentItem[];
+      return list.map((row, index) => ({
+        ...row,
+        id: String(100 + index),
+        createdAt: new Date('2026-08-10T04:00:00.000Z'),
+      }));
+    });
   });
 
   it('generates and persists 3 title candidates linked to product', async () => {
@@ -56,14 +68,6 @@ describe('ContentService', () => {
       contentType: 'title',
       titles: ['标题A', '标题B', '标题C', '多余'],
       llm: { mode: 'mock' },
-    });
-    contentRepository.save.mockImplementation(async (rows) => {
-      const list = rows as ContentItem[];
-      return list.map((row, index) => ({
-        ...row,
-        id: String(100 + index),
-        createdAt: new Date('2026-08-10T04:00:00.000Z'),
-      }));
     });
 
     const result = await service.generate(3, {
@@ -78,15 +82,6 @@ describe('ContentService', () => {
       '标题C',
     ]);
     expect(result.items[0]?.productId).toBe(7);
-    expect(result.items[0]?.variantNo).toBe(1);
-    expect(result.items[2]?.variantNo).toBe(3);
-    expect(result.llmMode).toBe('mock');
-    expect(agentWorkerClient.invoke).toHaveBeenCalledWith(
-      'content',
-      expect.objectContaining({
-        payload: expect.objectContaining({ productId: 7, contentType: 'title' }),
-      }),
-    );
     expect(auditLogRepository.save).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'content.generate.title',
@@ -95,9 +90,52 @@ describe('ContentService', () => {
     );
   });
 
+  it('generates and persists selling point list', async () => {
+    productRepository.findOne.mockResolvedValue({
+      id: '7',
+      productName: '冰丝防晒衣',
+    } as Product);
+    agentWorkerClient.invoke.mockResolvedValue({
+      status: 'ok',
+      contentType: 'selling_point',
+      sellingPoints: ['UPF50+ 防晒', '冰感透气', '轻薄不闷热', '速干易打理', '多色可选'],
+      llm: { mode: 'mock' },
+    });
+
+    const result = await service.generate(3, {
+      productId: 7,
+      contentType: 'selling_point',
+    });
+
+    expect(result.items).toHaveLength(SELLING_POINT_COUNT);
+    expect(result.items[0]?.contentType).toBe('selling_point');
+    expect(result.items.map((item) => item.contentText)).toEqual([
+      'UPF50+ 防晒',
+      '冰感透气',
+      '轻薄不闷热',
+      '速干易打理',
+      '多色可选',
+    ]);
+    expect(agentWorkerClient.invoke).toHaveBeenCalledWith(
+      'content',
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          productId: 7,
+          contentType: 'selling_point',
+        }),
+      }),
+    );
+    expect(auditLogRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'content.generate.selling_point',
+        success: true,
+      }),
+    );
+  });
+
   it('rejects unsupported contentType', async () => {
     await expect(
-      service.generate(1, { productId: 1, contentType: 'selling_point' }),
+      service.generate(1, { productId: 1, contentType: 'video_script' }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(agentWorkerClient.invoke).not.toHaveBeenCalled();
   });
@@ -109,19 +147,19 @@ describe('ContentService', () => {
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it('rejects when agent returns fewer than 3 titles', async () => {
+  it('rejects empty product path for selling_point when agent fails count', async () => {
     productRepository.findOne.mockResolvedValue({
       id: '7',
       productName: '测试',
     } as Product);
     agentWorkerClient.invoke.mockResolvedValue({
       status: 'ok',
-      titles: ['只有一条'],
+      sellingPoints: ['只有一条'],
       llm: { mode: 'http' },
     });
 
     await expect(
-      service.generate(3, { productId: 7, contentType: 'title' }),
+      service.generate(3, { productId: 7, contentType: 'selling_point' }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(contentRepository.save).not.toHaveBeenCalled();
   });

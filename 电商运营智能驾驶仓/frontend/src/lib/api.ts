@@ -1314,18 +1314,23 @@ export async function generateContent(body: {
   if (USE_MOCK) {
     await delay(400)
     const now = new Date().toISOString()
+    const count = body.contentType === 'selling_point' ? 5 : 3
+    const label = body.contentType === 'selling_point' ? '模拟卖点' : '模拟标题候选'
     return {
-      items: [1, 2, 3].map((variantNo) => ({
-        id: Math.floor(Math.random() * 10000) + variantNo,
-        productId: body.productId,
-        contentType: body.contentType,
-        contentText: `模拟标题候选 ${variantNo} · 商品#${body.productId}`,
-        variantNo,
-        source: 'content_center',
-        diagnosisReportId: body.diagnosisReportId ?? null,
-        createdBy: 1,
-        createdAt: now,
-      })),
+      items: Array.from({ length: count }, (_, index) => {
+        const variantNo = index + 1
+        return {
+          id: Math.floor(Math.random() * 10000) + variantNo,
+          productId: body.productId,
+          contentType: body.contentType,
+          contentText: `${label} ${variantNo} · 商品#${body.productId}`,
+          variantNo,
+          source: 'content_center',
+          diagnosisReportId: body.diagnosisReportId ?? null,
+          createdBy: 1,
+          createdAt: now,
+        }
+      }),
       llmMode: 'mock',
     }
   }
@@ -1454,11 +1459,26 @@ async function request<T>(path: string, options: RequestInit & { auth?: boolean 
     if (token) headers.set('Authorization', `Bearer ${token}`)
   }
 
-  const response = await fetch(`${API_BASE}${path}`, { ...options, headers })
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE}${path}`, { ...options, headers })
+  } catch {
+    throw new Error('无法连接后端服务，请确认已执行 npm run start:dev')
+  }
+
   if (response.status === 401) {
     clearSession()
     window.location.href = '/login'
     throw new Error('登录已过期')
+  }
+
+  const contentType = response.headers.get('content-type') || ''
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      response.status >= 500
+        ? '后端服务未就绪或代理失败，请确认 Nest 已启动（端口 3000）'
+        : `请求失败（HTTP ${response.status}）`,
+    )
   }
 
   const envelope = (await response.json()) as ApiEnvelope<T>
