@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Repository } from 'typeorm';
 import { OrderDailyStat } from '../entities/order-daily-stat.entity';
+import { PlatformConnection } from '../entities/platform-connection.entity';
 import { ProductDailyStat } from '../entities/product-daily-stat.entity';
 import { Product } from '../entities/product.entity';
 import { SalesDailyStat } from '../entities/sales-daily-stat.entity';
@@ -11,6 +12,9 @@ describe('MockPlatformAdapter', () => {
   const upsert = jest.fn(async () => undefined);
   const findOneOrFail = jest.fn(async () => ({ id: '10' }) as Product);
 
+  const connectionRepository = {
+    findOne: jest.fn(async () => ({ id: '1', platformCode: 'douyin' }) as PlatformConnection),
+  };
   const salesRepository = { upsert };
   const orderRepository = { upsert };
   const trafficRepository = { upsert };
@@ -22,6 +26,7 @@ describe('MockPlatformAdapter', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     adapter = new MockPlatformAdapter(
+      connectionRepository as unknown as Repository<PlatformConnection>,
       salesRepository as unknown as Repository<SalesDailyStat>,
       orderRepository as unknown as Repository<OrderDailyStat>,
       trafficRepository as unknown as Repository<TrafficDailyStat>,
@@ -32,7 +37,7 @@ describe('MockPlatformAdapter', () => {
 
   it('writes simulated stats without platform write side effects', async () => {
     const stats = await adapter.pullAndPersist('1', 'incremental');
-    expect(stats.adapter).toBe('mock');
+    expect(stats.adapter).toBe('mock:douyin');
     expect(stats.salesDays).toBe(1);
     expect(stats.products).toBe(3);
     expect(stats.dataUpdatedAt).toBeTruthy();

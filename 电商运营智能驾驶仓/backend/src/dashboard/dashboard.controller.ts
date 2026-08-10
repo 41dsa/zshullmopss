@@ -27,7 +27,10 @@ export class DashboardController {
   @Get('overview')
   @Roles('operator', 'ops_lead', 'boss', 'admin')
   overview(@Query() query: OverviewQueryDto) {
-    return this.dashboardService.getOverview(query.compareType ?? 'wow');
+    return this.dashboardService.getOverview(
+      query.compareType ?? 'wow',
+      query.connectionId,
+    );
   }
 
   @Get('diagnosis-highlights')

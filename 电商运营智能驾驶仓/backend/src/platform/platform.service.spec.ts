@@ -9,6 +9,7 @@ describe('PlatformService', () => {
   const KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
   const connectionRepository = {
     find: jest.fn<(...args: unknown[]) => Promise<PlatformConnection[]>>(),
+    findOne: jest.fn<(...args: unknown[]) => Promise<PlatformConnection | null>>(),
     create: jest.fn((value: PlatformConnection) => value),
     save: jest.fn(async (value: PlatformConnection) => ({ ...value, id: value.id ?? '1' })),
   };
@@ -27,7 +28,7 @@ describe('PlatformService', () => {
   });
 
   it('stores encrypted credential and returns connected view without plaintext', async () => {
-    connectionRepository.find.mockResolvedValue([]);
+    connectionRepository.findOne.mockResolvedValue(null);
     const view = await service.upsertConnection(
       {
         platformCode: 'douyin',
@@ -47,17 +48,33 @@ describe('PlatformService', () => {
     expect(decryptCredential(savedArg.authCredentialEnc, KEY)).toBe('secret-token-abc');
   });
 
-  it('updates sync settings without re-submitting credential when already stored', async () => {
-    connectionRepository.find.mockResolvedValue([
+  it('upserts by platformCode so a second platform can coexist', async () => {
+    connectionRepository.findOne.mockResolvedValue(null);
+    await service.upsertConnection(
       {
-        id: '1',
-        platformCode: 'douyin',
-        storeName: '旗舰店',
-        authCredentialEnc: 'enc-existing',
+        platformCode: 'pinduoduo',
+        storeName: '拼多多店',
+        authCredential: 'pdd-token',
         syncEnabled: true,
-        connectionStatus: 'connected',
-      } as PlatformConnection,
-    ]);
+      },
+      1,
+    );
+    const savedArg = connectionRepository.save.mock.calls[0][0] as PlatformConnection;
+    expect(savedArg.platformCode).toBe('pinduoduo');
+    expect(connectionRepository.findOne).toHaveBeenCalledWith({
+      where: { platformCode: 'pinduoduo' },
+    });
+  });
+
+  it('updates sync settings without re-submitting credential when already stored', async () => {
+    connectionRepository.findOne.mockResolvedValue({
+      id: '1',
+      platformCode: 'douyin',
+      storeName: '旗舰店',
+      authCredentialEnc: 'enc-existing',
+      syncEnabled: true,
+      connectionStatus: 'connected',
+    } as PlatformConnection);
 
     const view = await service.upsertConnection(
       {

@@ -148,20 +148,65 @@ export interface PlatformConnectionView {
   hasCredential: boolean
 }
 
-export async function fetchPlatformConnection(): Promise<PlatformConnectionView | null> {
+export interface PlatformConnectionOption {
+  id: number
+  platformCode: string
+  storeName: string | null
+  connectionStatus: string
+}
+
+export async function fetchPlatformConnections(): Promise<PlatformConnectionView[]> {
   if (USE_MOCK) {
     await delay(200)
-    return {
-      id: 1,
-      platformCode: 'douyin',
-      storeName: '驾驶舱官方旗舰店',
-      connectionStatus: 'connected',
-      syncEnabled: true,
-      lastSyncAt: new Date().toISOString(),
-      lastSyncStatus: 'success',
-      lastErrorMessage: null,
-      hasCredential: true,
-    }
+    return [
+      {
+        id: 1,
+        platformCode: 'douyin',
+        storeName: '驾驶舱官方旗舰店',
+        connectionStatus: 'connected',
+        syncEnabled: true,
+        lastSyncAt: new Date().toISOString(),
+        lastSyncStatus: 'success',
+        lastErrorMessage: null,
+        hasCredential: true,
+      },
+      {
+        id: 2,
+        platformCode: 'pinduoduo',
+        storeName: '拼多多旗舰店',
+        connectionStatus: 'connected',
+        syncEnabled: true,
+        lastSyncAt: new Date().toISOString(),
+        lastSyncStatus: 'success',
+        lastErrorMessage: null,
+        hasCredential: true,
+      },
+    ]
+  }
+  const result = await request<{ list: PlatformConnectionView[] }>(
+    '/api/v1/platform/connections',
+  )
+  return result.list
+}
+
+export async function fetchPlatformConnectionOptions(): Promise<PlatformConnectionOption[]> {
+  if (USE_MOCK) {
+    await delay(200)
+    return [
+      { id: 1, platformCode: 'douyin', storeName: '驾驶舱官方旗舰店', connectionStatus: 'connected' },
+      { id: 2, platformCode: 'pinduoduo', storeName: '拼多多旗舰店', connectionStatus: 'connected' },
+    ]
+  }
+  const result = await request<{ list: PlatformConnectionOption[] }>(
+    '/api/v1/platform/connection-options',
+  )
+  return result.list
+}
+
+export async function fetchPlatformConnection(): Promise<PlatformConnectionView | null> {
+  if (USE_MOCK) {
+    const list = await fetchPlatformConnections()
+    return list[0] ?? null
   }
   return request<PlatformConnectionView | null>('/api/v1/platform/connection')
 }
@@ -378,15 +423,22 @@ export interface PlatformSyncJobView {
 
 export async function triggerPlatformSync(
   jobType: 'full' | 'incremental' = 'full',
-): Promise<{ jobId: number; status: string }> {
+  connectionId?: number,
+): Promise<{ jobId: number; status: string; connectionId?: number }> {
   if (USE_MOCK) {
     await delay(200)
-    return { jobId: 1, status: 'pending' }
+    return { jobId: 1, status: 'pending', connectionId: connectionId ?? 1 }
   }
-  return request<{ jobId: number; status: string }>('/api/v1/platform/sync', {
-    method: 'POST',
-    body: JSON.stringify({ jobType }),
-  })
+  return request<{ jobId: number; status: string; connectionId?: number }>(
+    '/api/v1/platform/sync',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        jobType,
+        ...(connectionId != null ? { connectionId } : {}),
+      }),
+    },
+  )
 }
 
 export interface MetricDefinitionView {
@@ -590,6 +642,8 @@ export interface DashboardOverviewView {
   compareType: 'wow' | 'dod'
   statDate: string | null
   empty: boolean
+  connectionId?: number | null
+  connectionScope?: 'all' | 'single'
 }
 
 export interface DiagnosisHighlightView {
@@ -641,13 +695,15 @@ export async function fetchDiagnosisHighlights(
 
 export async function fetchDashboardOverview(
   compareType: 'wow' | 'dod' = 'wow',
+  connectionId?: number | null,
 ): Promise<DashboardOverviewView> {
   if (USE_MOCK) {
     await delay(200)
+    const baseGmv = connectionId == null ? 17950000 : connectionId === 1 ? 12000000 : 5950000
     return {
-      gmv: 17950000,
-      orderCount: 75,
-      grossProfit: 5140000,
+      gmv: baseGmv,
+      orderCount: connectionId == null ? 75 : connectionId === 1 ? 40 : 35,
+      grossProfit: Math.round(baseGmv * 0.286),
       gmvChangeRate: 0.184,
       orderChangeRate: 0.121,
       profitChangeRate: 0.098,
@@ -655,11 +711,13 @@ export async function fetchDashboardOverview(
       compareType,
       statDate: new Date().toISOString().slice(0, 10),
       empty: false,
+      connectionId: connectionId ?? null,
+      connectionScope: connectionId == null ? 'all' : 'single',
     }
   }
-  return request<DashboardOverviewView>(
-    `/api/v1/dashboard/overview?compareType=${compareType}`,
-  )
+  const search = new URLSearchParams({ compareType })
+  if (connectionId != null) search.set('connectionId', String(connectionId))
+  return request<DashboardOverviewView>(`/api/v1/dashboard/overview?${search.toString()}`)
 }
 
 export interface OpsTaskStepView {

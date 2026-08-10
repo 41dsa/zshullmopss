@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Repository } from 'typeorm';
 import { PlatformAdapter } from '../adapters/platform-adapter';
+import { PlatformAdapterRegistry } from '../adapters/platform-adapter.registry';
 import { PlatformConnection } from '../entities/platform-connection.entity';
 import { PlatformSyncJob } from '../entities/platform-sync-job.entity';
 import { SiteNotification } from '../entities/site-notification.entity';
@@ -41,10 +42,14 @@ describe('PlatformSyncService', () => {
       adapter: 'mock',
     })),
   };
+  const adapterRegistry = {
+    resolve: jest.fn(() => platformAdapter),
+  };
   const redis = {
     status: 'ready',
     connect: jest.fn(async () => undefined),
     xadd: jest.fn(async () => '1-0'),
+    keys: jest.fn(async () => ['dashboard:overview:all', 'dashboard:overview:dod:all']),
     del: jest.fn(async () => 1),
   };
   const configService = {
@@ -59,7 +64,7 @@ describe('PlatformSyncService', () => {
       connectionRepository as unknown as Repository<PlatformConnection>,
       jobRepository as unknown as Repository<PlatformSyncJob>,
       notificationRepository as unknown as Repository<SiteNotification>,
-      platformAdapter,
+      adapterRegistry as unknown as PlatformAdapterRegistry,
       redis as never,
       configService as unknown as ConfigService,
     );
@@ -75,9 +80,17 @@ describe('PlatformSyncService', () => {
     ]);
 
     const result = await service.triggerSync('full');
-    expect(result).toEqual({ jobId: 9, status: 'pending' });
+    expect(result).toEqual({ jobId: 9, status: 'pending', connectionId: 1 });
     expect(redis.xadd).toHaveBeenCalled();
     expect(jobRepository.save).toHaveBeenCalled();
+  });
+
+  it('requires connectionId when multiple connections exist', async () => {
+    connectionRepository.find.mockResolvedValue([
+      { id: '1', connectionStatus: 'connected', syncEnabled: true } as PlatformConnection,
+      { id: '2', connectionStatus: 'connected', syncEnabled: true } as PlatformConnection,
+    ]);
+    await expect(service.triggerSync('full')).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('rejects when sync disabled', async () => {
@@ -105,6 +118,7 @@ describe('PlatformSyncService', () => {
     } as PlatformSyncJob;
     const connection = {
       id: '1',
+      platformCode: 'douyin',
       lastSyncAt: null,
       lastSyncStatus: null,
       lastErrorMessage: null,
@@ -138,6 +152,7 @@ describe('PlatformSyncService', () => {
     } as PlatformSyncJob;
     const connection = {
       id: '1',
+      platformCode: 'douyin',
       lastSyncAt: null,
       lastSyncStatus: null,
       lastErrorMessage: null,
@@ -151,7 +166,9 @@ describe('PlatformSyncService', () => {
 
     expect(job.status).toBe('success');
     expect(connection.lastSyncStatus).toBe('success');
+    expect(adapterRegistry.resolve).toHaveBeenCalledWith('douyin');
     expect(platformAdapter.pullAndPersist).toHaveBeenCalledWith('1', 'full');
-    expect(redis.del).toHaveBeenCalledWith('dashboard:overview', 'dashboard:overview:dod');
+    expect(redis.keys).toHaveBeenCalled();
+    expect(redis.del).toHaveBeenCalled();
   });
 });

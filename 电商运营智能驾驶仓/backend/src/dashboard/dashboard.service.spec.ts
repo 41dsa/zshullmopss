@@ -6,18 +6,31 @@ import { OrderDailyStat } from '../platform/entities/order-daily-stat.entity';
 import { PlatformConnection } from '../platform/entities/platform-connection.entity';
 import { Product } from '../platform/entities/product.entity';
 import { SalesDailyStat } from '../platform/entities/sales-daily-stat.entity';
-import { DASHBOARD_CACHE_KEY } from '../platform/sync/sync-queue.constants';
 import { DashboardService } from './dashboard.service';
+
+function createQb(raw: Record<string, unknown>) {
+  const qb = {
+    select: jest.fn().mockReturnThis(),
+    addSelect: jest.fn().mockReturnThis(),
+    where: jest.fn().mockReturnThis(),
+    andWhere: jest.fn().mockReturnThis(),
+    getRawOne: jest.fn(async () => raw),
+  };
+  return qb;
+}
 
 describe('DashboardService', () => {
   const connectionRepository = {
     find: jest.fn<(...args: unknown[]) => Promise<PlatformConnection[]>>(),
+    findOne: jest.fn<(...args: unknown[]) => Promise<PlatformConnection | null>>(),
   };
   const salesRepository = {
-    findOne: jest.fn<(...args: unknown[]) => Promise<SalesDailyStat | null>>(),
+    createQueryBuilder: jest.fn(),
+    count: jest.fn(async () => 0),
   };
   const orderRepository = {
-    findOne: jest.fn<(...args: unknown[]) => Promise<OrderDailyStat | null>>(),
+    createQueryBuilder: jest.fn(),
+    count: jest.fn(async () => 0),
   };
   const diagnosisRepository = {
     find: jest.fn<(...args: unknown[]) => Promise<DiagnosisReport[]>>(),
@@ -60,46 +73,56 @@ describe('DashboardService', () => {
     const result = await service.getOverview('wow');
     expect(result.empty).toBe(true);
     expect(result.gmv).toBe(0);
+    expect(result.connectionScope).toBe('all');
     expect(redis.set).toHaveBeenCalled();
   });
 
-  it('aggregates today metrics and wow change rates', async () => {
-    const today = new Date().toISOString().slice(0, 10);
-    connectionRepository.find.mockResolvedValue([{ id: '1' } as PlatformConnection]);
-    salesRepository.findOne.mockImplementation(async (options: unknown) => {
-      const where = (options as { where: { statDate: string } }).where;
-      if (where.statDate === today) {
-        return {
-          gmvCent: '2000000',
-          grossProfitCent: '600000',
-          dataUpdatedAt: new Date('2026-08-10T02:00:00.000Z'),
-        } as SalesDailyStat;
-      }
-      return {
-        gmvCent: '1000000',
-        grossProfitCent: '300000',
-        dataUpdatedAt: new Date('2026-08-03T02:00:00.000Z'),
-      } as SalesDailyStat;
-    });
-    orderRepository.findOne.mockImplementation(async (options: unknown) => {
-      const where = (options as { where: { statDate: string } }).where;
-      if (where.statDate === today) {
-        return {
-          orderCount: '100',
-          dataUpdatedAt: new Date('2026-08-10T02:00:00.000Z'),
-        } as OrderDailyStat;
-      }
-      return {
-        orderCount: '50',
-        dataUpdatedAt: new Date('2026-08-03T02:00:00.000Z'),
-      } as OrderDailyStat;
-    });
+  it('aggregates today metrics across connections', async () => {
+    connectionRepository.find.mockResolvedValue([
+      { id: '1' } as PlatformConnection,
+      { id: '2' } as PlatformConnection,
+    ]);
+    salesRepository.createQueryBuilder
+      .mockReturnValueOnce(
+        createQb({
+          gmv: '3000000',
+          grossProfit: '900000',
+          dataUpdatedAt: '2026-08-10T02:00:00.000Z',
+          rowCount: '2',
+        }),
+      )
+      .mockReturnValueOnce(
+        createQb({
+          gmv: '1500000',
+          grossProfit: '450000',
+          dataUpdatedAt: '2026-08-03T02:00:00.000Z',
+          rowCount: '2',
+        }),
+      );
+    orderRepository.createQueryBuilder
+      .mockReturnValueOnce(
+        createQb({
+          orderCount: '150',
+          dataUpdatedAt: '2026-08-10T02:00:00.000Z',
+          rowCount: '2',
+        }),
+      )
+      .mockReturnValueOnce(
+        createQb({
+          orderCount: '75',
+          dataUpdatedAt: '2026-08-03T02:00:00.000Z',
+          rowCount: '2',
+        }),
+      );
 
     const result = await service.getOverview('wow');
     expect(result.empty).toBe(false);
-    expect(result.gmv).toBe(2000000);
+    expect(result.gmv).toBe(3000000);
+    expect(result.orderCount).toBe(150);
+    expect(result.connectionScope).toBe('all');
+    expect(result.connectionId).toBeNull();
     expect(redis.set).toHaveBeenCalledWith(
-      DASHBOARD_CACHE_KEY,
+      'dashboard:overview:all',
       expect.any(String),
       'EX',
       300,
@@ -118,6 +141,8 @@ describe('DashboardService', () => {
       compareType: 'wow' as const,
       statDate: '2026-08-10',
       empty: false,
+      connectionId: null,
+      connectionScope: 'all' as const,
     };
     redis.get.mockResolvedValue(JSON.stringify(cached));
 

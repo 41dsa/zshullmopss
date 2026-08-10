@@ -32,6 +32,9 @@ export interface DailyOverviewMetrics {
   compareType: OverviewCompareType;
   statDate: string | null;
   empty: boolean;
+  /** null 表示全平台汇总 */
+  connectionId: number | null;
+  connectionScope: 'all' | 'single';
 }
 
 export interface DiagnosisHighlightView {
@@ -83,14 +86,17 @@ export class DashboardService {
     private readonly agentWorkerClient: AgentWorkerClient,
   ) {}
 
-  async getOverview(compareType: OverviewCompareType = 'wow'): Promise<DailyOverviewMetrics> {
-    const cacheKey = overviewCacheKey(compareType);
+  async getOverview(
+    compareType: OverviewCompareType = 'wow',
+    connectionId?: number,
+  ): Promise<DailyOverviewMetrics> {
+    const cacheKey = overviewCacheKey(compareType, connectionId);
     const cached = await this.readCache(cacheKey);
     if (cached) {
       return cached;
     }
 
-    const overview = await this.buildOverview(compareType);
+    const overview = await this.buildOverview(compareType, connectionId);
     await this.writeCache(cacheKey, overview);
     return overview;
   }
@@ -210,38 +216,48 @@ export class DashboardService {
     return { generated, llmMode };
   }
 
-  private async buildOverview(compareType: OverviewCompareType): Promise<DailyOverviewMetrics> {
-    const connectionId = await this.resolveConnectionId();
-    if (!connectionId) {
-      return emptyOverview(compareType);
+  private async buildOverview(
+    compareType: OverviewCompareType,
+    connectionId?: number,
+  ): Promise<DailyOverviewMetrics> {
+    const connectionIds = await this.resolveConnectionIds(connectionId);
+    if (connectionIds.length === 0) {
+      return emptyOverview(compareType, connectionId ?? null);
     }
+
+    const scopeConnectionId =
+      connectionId != null && connectionIds.length === 1 ? Number(connectionIds[0]) : null;
+    const connectionScope: 'all' | 'single' = scopeConnectionId == null ? 'all' : 'single';
 
     const statDate = utcToday();
     const compareDate =
       compareType === 'dod' ? shiftUtcDate(statDate, -1) : shiftUtcDate(statDate, -7);
 
     const [currentSales, compareSales, currentOrders, compareOrders] = await Promise.all([
-      this.salesRepository.findOne({ where: { connectionId, statDate } }),
-      this.salesRepository.findOne({ where: { connectionId, statDate: compareDate } }),
-      this.orderRepository.findOne({ where: { connectionId, statDate } }),
-      this.orderRepository.findOne({ where: { connectionId, statDate: compareDate } }),
+      this.sumSales(connectionIds, statDate),
+      this.sumSales(connectionIds, compareDate),
+      this.sumOrders(connectionIds, statDate),
+      this.sumOrders(connectionIds, compareDate),
     ]);
 
-    if (!currentSales && !currentOrders) {
-      return emptyOverview(compareType);
+    if (currentSales.gmv === 0 && currentSales.grossProfit === 0 && currentOrders.orderCount === 0) {
+      // 区分「无行」与「真零」：任一日统计行存在则不算 empty
+      const hasAny = await this.hasAnyStatRow(connectionIds, statDate);
+      if (!hasAny) {
+        return emptyOverview(compareType, scopeConnectionId);
+      }
     }
 
-    const gmv = currentSales ? toNumber(currentSales.gmvCent) : 0;
-    const grossProfit = currentSales ? toNumber(currentSales.grossProfitCent) : 0;
-    const orderCount = currentOrders ? toNumber(currentOrders.orderCount) : 0;
-    const compareGmv = compareSales ? toNumber(compareSales.gmvCent) : null;
-    const compareProfit = compareSales ? toNumber(compareSales.grossProfitCent) : null;
-    const compareOrderCount = compareOrders ? toNumber(compareOrders.orderCount) : null;
+    const gmv = currentSales.gmv;
+    const grossProfit = currentSales.grossProfit;
+    const orderCount = currentOrders.orderCount;
+    const compareGmv = compareSales.hasRow ? compareSales.gmv : null;
+    const compareProfit = compareSales.hasRow ? compareSales.grossProfit : null;
+    const compareOrderCount = compareOrders.hasRow ? compareOrders.orderCount : null;
 
-    const updatedCandidates = [
-      currentSales?.dataUpdatedAt,
-      currentOrders?.dataUpdatedAt,
-    ].filter((value): value is Date => value != null);
+    const updatedCandidates = [currentSales.dataUpdatedAt, currentOrders.dataUpdatedAt].filter(
+      (value): value is Date => value != null,
+    );
 
     return {
       gmv,
@@ -257,7 +273,86 @@ export class DashboardService {
       compareType,
       statDate,
       empty: false,
+      connectionId: scopeConnectionId,
+      connectionScope,
     };
+  }
+
+  private async resolveConnectionIds(connectionId?: number): Promise<string[]> {
+    if (connectionId != null) {
+      const row = await this.connectionRepository.findOne({
+        where: { id: String(connectionId) },
+      });
+      return row ? [row.id] : [];
+    }
+    const rows = await this.connectionRepository.find({
+      order: { id: 'ASC' },
+      select: ['id'],
+    });
+    return rows.map((row) => row.id);
+  }
+
+  private async sumSales(
+    connectionIds: string[],
+    statDate: string,
+  ): Promise<{ gmv: number; grossProfit: number; dataUpdatedAt: Date | null; hasRow: boolean }> {
+    const raw = await this.salesRepository
+      .createQueryBuilder('s')
+      .select('COALESCE(SUM(s.gmv_cent), 0)', 'gmv')
+      .addSelect('COALESCE(SUM(s.gross_profit_cent), 0)', 'grossProfit')
+      .addSelect('MAX(s.data_updated_at)', 'dataUpdatedAt')
+      .addSelect('COUNT(*)', 'rowCount')
+      .where('s.stat_date = :statDate', { statDate })
+      .andWhere('s.connection_id IN (:...connectionIds)', { connectionIds })
+      .getRawOne<{
+        gmv: string;
+        grossProfit: string;
+        dataUpdatedAt: Date | string | null;
+        rowCount: string;
+      }>();
+
+    return {
+      gmv: toNumber(raw?.gmv),
+      grossProfit: toNumber(raw?.grossProfit),
+      dataUpdatedAt: raw?.dataUpdatedAt ? new Date(raw.dataUpdatedAt) : null,
+      hasRow: toNumber(raw?.rowCount) > 0,
+    };
+  }
+
+  private async sumOrders(
+    connectionIds: string[],
+    statDate: string,
+  ): Promise<{ orderCount: number; dataUpdatedAt: Date | null; hasRow: boolean }> {
+    const raw = await this.orderRepository
+      .createQueryBuilder('o')
+      .select('COALESCE(SUM(o.order_count), 0)', 'orderCount')
+      .addSelect('MAX(o.data_updated_at)', 'dataUpdatedAt')
+      .addSelect('COUNT(*)', 'rowCount')
+      .where('o.stat_date = :statDate', { statDate })
+      .andWhere('o.connection_id IN (:...connectionIds)', { connectionIds })
+      .getRawOne<{
+        orderCount: string;
+        dataUpdatedAt: Date | string | null;
+        rowCount: string;
+      }>();
+
+    return {
+      orderCount: toNumber(raw?.orderCount),
+      dataUpdatedAt: raw?.dataUpdatedAt ? new Date(raw.dataUpdatedAt) : null,
+      hasRow: toNumber(raw?.rowCount) > 0,
+    };
+  }
+
+  private async hasAnyStatRow(connectionIds: string[], statDate: string): Promise<boolean> {
+    const [salesCount, orderCount] = await Promise.all([
+      this.salesRepository.count({
+        where: { connectionId: In(connectionIds), statDate },
+      }),
+      this.orderRepository.count({
+        where: { connectionId: In(connectionIds), statDate },
+      }),
+    ]);
+    return salesCount + orderCount > 0;
   }
 
   private async readCache(cacheKey: string): Promise<DailyOverviewMetrics | null> {
@@ -287,14 +382,6 @@ export class DashboardService {
     }
   }
 
-  private async resolveConnectionId(): Promise<string | null> {
-    const rows = await this.connectionRepository.find({
-      order: { id: 'ASC' },
-      take: 1,
-    });
-    return rows[0]?.id ?? null;
-  }
-
   private async ensureRedisReady(): Promise<void> {
     if (this.redis.status === 'ready') {
       return;
@@ -322,11 +409,22 @@ export class DashboardService {
   }
 }
 
-export function overviewCacheKey(compareType: OverviewCompareType): string {
-  return compareType === 'wow' ? DASHBOARD_CACHE_KEY : `${DASHBOARD_CACHE_KEY}:${compareType}`;
+export function overviewCacheKey(
+  compareType: OverviewCompareType,
+  connectionId?: number,
+): string {
+  const base =
+    compareType === 'wow' ? DASHBOARD_CACHE_KEY : `${DASHBOARD_CACHE_KEY}:${compareType}`;
+  if (connectionId == null) {
+    return `${base}:all`;
+  }
+  return `${base}:c:${connectionId}`;
 }
 
-function emptyOverview(compareType: OverviewCompareType): DailyOverviewMetrics {
+function emptyOverview(
+  compareType: OverviewCompareType,
+  connectionId: number | null,
+): DailyOverviewMetrics {
   return {
     gmv: 0,
     orderCount: 0,
@@ -338,6 +436,8 @@ function emptyOverview(compareType: OverviewCompareType): DailyOverviewMetrics {
     compareType,
     statDate: null,
     empty: true,
+    connectionId,
+    connectionScope: connectionId == null ? 'all' : 'single',
   };
 }
 
@@ -351,7 +451,8 @@ function shiftUtcDate(isoDate: string, dayDelta: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-function toNumber(value: string | number): number {
+function toNumber(value: string | number | null | undefined): number {
+  if (value == null || value === '') return 0;
   return typeof value === 'number' ? value : Number(value);
 }
 

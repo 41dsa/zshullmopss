@@ -10,7 +10,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import type Redis from 'ioredis';
 import { Repository } from 'typeorm';
 import { REDIS_CLIENT } from '../../redis/redis.constants';
-import { PLATFORM_ADAPTER, PlatformAdapter } from '../adapters/platform-adapter';
+import { PlatformAdapterRegistry } from '../adapters/platform-adapter.registry';
 import { PlatformConnection } from '../entities/platform-connection.entity';
 import { PlatformSyncJob } from '../entities/platform-sync-job.entity';
 import { SiteNotification } from '../entities/site-notification.entity';
@@ -37,16 +37,16 @@ export class PlatformSyncService {
     private readonly jobRepository: Repository<PlatformSyncJob>,
     @InjectRepository(SiteNotification)
     private readonly notificationRepository: Repository<SiteNotification>,
-    @Inject(PLATFORM_ADAPTER) private readonly platformAdapter: PlatformAdapter,
+    private readonly adapterRegistry: PlatformAdapterRegistry,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     private readonly configService: ConfigService,
   ) {}
 
-  async triggerSync(jobType: 'full' | 'incremental'): Promise<{ jobId: number; status: 'pending' }> {
-    const connection = await this.findSingletonConnection();
-    if (!connection) {
-      throw new BadRequestException('请先配置平台连接');
-    }
+  async triggerSync(
+    jobType: 'full' | 'incremental',
+    connectionId?: number,
+  ): Promise<{ jobId: number; status: 'pending'; connectionId: number }> {
+    const connection = await this.resolveConnectionForSync(connectionId);
     if (connection.connectionStatus !== 'connected') {
       throw new BadRequestException('平台未连接，无法同步');
     }
@@ -69,7 +69,11 @@ export class PlatformSyncService {
     await this.ensureRedisReady();
     await this.redis.xadd(PLATFORM_SYNC_STREAM, '*', 'jobId', String(job.id));
 
-    return { jobId: Number(job.id), status: 'pending' };
+    return {
+      jobId: Number(job.id),
+      status: 'pending',
+      connectionId: Number(connection.id),
+    };
   }
 
   async getJob(jobId: number): Promise<SyncJobView> {
@@ -118,12 +122,13 @@ export class PlatformSyncService {
       }
 
       const jobType = job.jobType === 'incremental' ? 'incremental' : 'full';
-      const stats = await this.platformAdapter.pullAndPersist(connection.id, jobType);
+      const adapter = this.adapterRegistry.resolve(connection.platformCode);
+      const stats = await adapter.pullAndPersist(connection.id, jobType);
       const finishedAt = new Date();
 
       job.status = 'success';
       job.finishedAt = finishedAt;
-      job.statsJson = { ...stats };
+      job.statsJson = { ...stats, platformCode: connection.platformCode };
       job.errorMessage = null;
       await this.jobRepository.save(job);
 
@@ -139,6 +144,31 @@ export class PlatformSyncService {
         error instanceof Error ? error.message.slice(0, 512) : '同步失败';
       await this.failJob(job, message, connection);
     }
+  }
+
+  private async resolveConnectionForSync(
+    connectionId?: number,
+  ): Promise<PlatformConnection> {
+    if (connectionId != null) {
+      const connection = await this.connectionRepository.findOne({
+        where: { id: String(connectionId) },
+      });
+      if (!connection) {
+        throw new NotFoundException('平台连接不存在');
+      }
+      return connection;
+    }
+
+    const rows = await this.connectionRepository.find({
+      order: { id: 'ASC' },
+    });
+    if (rows.length === 0) {
+      throw new BadRequestException('请先配置平台连接');
+    }
+    if (rows.length > 1) {
+      throw new BadRequestException('存在多个平台连接，请指定 connectionId');
+    }
+    return rows[0];
   }
 
   private async failJob(
@@ -196,20 +226,15 @@ export class PlatformSyncService {
   private async invalidateDashboardCache(): Promise<void> {
     try {
       await this.ensureRedisReady();
-      await this.redis.del(DASHBOARD_CACHE_KEY, `${DASHBOARD_CACHE_KEY}:dod`);
+      const keys = await this.redis.keys(`${DASHBOARD_CACHE_KEY}*`);
+      if (keys.length > 0) {
+        await this.redis.del(...keys);
+      }
     } catch (error) {
       this.logger.warn(
         `dashboard cache invalidate skipped: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-  }
-
-  private async findSingletonConnection(): Promise<PlatformConnection | null> {
-    const rows = await this.connectionRepository.find({
-      order: { id: 'ASC' },
-      take: 1,
-    });
-    return rows[0] ?? null;
   }
 
   private async ensureRedisReady(): Promise<void> {

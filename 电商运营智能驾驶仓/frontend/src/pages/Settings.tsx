@@ -4,7 +4,7 @@ import { useAuth } from '@/auth/AuthContext'
 import {
   fetchAiConfig,
   fetchAuditLogs,
-  fetchPlatformConnection,
+  fetchPlatformConnections,
   fetchPlatformSyncJob,
   fetchUsers,
   saveAiConfig,
@@ -49,6 +49,16 @@ function roleLabel(code: RoleCode | string): string {
   return ALL_ROLES.find((item) => item.code === code)?.label ?? code
 }
 
+const PLATFORM_LABELS: Record<string, string> = {
+  douyin: '抖音',
+  pinduoduo: '拼多多',
+  xiaohongshu: '小红书',
+}
+
+function platformLabel(code: string): string {
+  return PLATFORM_LABELS[code] ?? code
+}
+
 /**
  * 系统设置入口页。
  * 「平台连接」Tab：复用 /platform/*，仅 admin。
@@ -65,6 +75,7 @@ export default function Settings() {
   const [credential, setCredential] = useState('')
   const [syncEnabled, setSyncEnabled] = useState(true)
   const [connection, setConnection] = useState<PlatformConnectionView | null>(null)
+  const [connections, setConnections] = useState<PlatformConnectionView[]>([])
   const [platformLoading, setPlatformLoading] = useState(false)
   const [platformError, setPlatformError] = useState('')
   const [savingConnection, setSavingConnection] = useState(false)
@@ -154,17 +165,19 @@ export default function Settings() {
   useEffect(() => {
     if (!isAdmin || tab !== 'platform') return
     let cancelled = false
-    async function loadConnection() {
+    async function loadConnections() {
       setPlatformLoading(true)
       setPlatformError('')
       try {
-        const result = await fetchPlatformConnection()
+        const list = await fetchPlatformConnections()
         if (cancelled) return
-        setConnection(result)
-        if (result) {
-          setPlatformCode(result.platformCode)
-          setStoreName(result.storeName || '')
-          setSyncEnabled(result.syncEnabled)
+        setConnections(list)
+        const matched = list.find((item) => item.platformCode === platformCode) ?? list[0] ?? null
+        setConnection(matched)
+        if (matched) {
+          setPlatformCode(matched.platformCode)
+          setStoreName(matched.storeName || '')
+          setSyncEnabled(matched.syncEnabled)
         }
       } catch (error) {
         if (!cancelled) setPlatformError(error instanceof Error ? error.message : '加载平台连接失败')
@@ -172,12 +185,27 @@ export default function Settings() {
         if (!cancelled) setPlatformLoading(false)
       }
     }
-    void loadConnection()
+    void loadConnections()
     return () => {
       cancelled = true
     }
+    // 仅在进入平台 Tab 时拉取；切换平台码由下方 select 处理
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdmin, tab])
 
+  const applyConnectionForm = (item: PlatformConnectionView | null, code: string) => {
+    setPlatformCode(code)
+    if (item) {
+      setConnection(item)
+      setStoreName(item.storeName || '')
+      setSyncEnabled(item.syncEnabled)
+    } else {
+      setConnection(null)
+      setStoreName('')
+      setSyncEnabled(true)
+      setCredential('')
+    }
+  }
   useEffect(() => {
     if (!isAdmin || tab !== 'ai') return
     let cancelled = false
@@ -324,11 +352,15 @@ export default function Settings() {
         syncEnabled,
       })
       setConnection(saved)
+      setConnections((current) => {
+        const others = current.filter((item) => item.platformCode !== saved.platformCode)
+        return [...others, saved].sort((a, b) => a.id - b.id)
+      })
       setCredential('')
       setSavedTip(
         trimmed
-          ? '平台连接已保存，凭证已加密存储'
-          : '平台连接已更新（沿用已保存凭证）',
+          ? `已保存「${platformLabel(saved.platformCode)}」连接，凭证已加密存储`
+          : `已更新「${platformLabel(saved.platformCode)}」连接（沿用已保存凭证）`,
       )
     } catch (error) {
       setPlatformError(error instanceof Error ? error.message : '保存失败')
@@ -351,7 +383,7 @@ export default function Settings() {
     setSavedTip('')
     setSyncJob(null)
     try {
-      const started = await triggerPlatformSync('full')
+      const started = await triggerPlatformSync('full', connection.id)
       let latest: PlatformSyncJobView = {
         jobId: started.jobId,
         status: started.status,
@@ -369,7 +401,9 @@ export default function Settings() {
         await new Promise((resolve) => setTimeout(resolve, 500))
       }
 
-      const refreshed = await fetchPlatformConnection()
+      const list = await fetchPlatformConnections()
+      setConnections(list)
+      const refreshed = list.find((item) => item.id === connection.id) ?? null
       setConnection(refreshed)
       if (latest.status === 'success') {
         const updatedAt =
@@ -378,8 +412,8 @@ export default function Settings() {
             : latest.finishedAt
         setSavedTip(
           updatedAt
-            ? `同步成功（任务 #${latest.jobId}），数据更新时间 ${formatSyncTime(updatedAt)}`
-            : `同步成功（任务 #${latest.jobId}）`,
+            ? `「${platformLabel(connection.platformCode)}」同步成功（任务 #${latest.jobId}），数据更新时间 ${formatSyncTime(updatedAt)}`
+            : `「${platformLabel(connection.platformCode)}」同步成功（任务 #${latest.jobId}）`,
         )
       } else if (latest.status === 'failed') {
         setPlatformError(latest.errorMessage || `同步失败（任务 #${latest.jobId}）`)
@@ -440,8 +474,8 @@ export default function Settings() {
                   <div>
                     <h2 className="text-[14px] font-semibold text-[#0f1117]">平台连接入口</h2>
                     <p className="text-[11px] text-[#9ca3af] mt-0.5">
-                      配置平台凭证并触发同步（复用平台接入 API）；凭证加密存储，GET 不回传明文
-                      {connection?.hasCredential ? '（已保存凭证，可不重复填写）' : ''}
+                      可同时配置多个平台（按平台码各一条）；凭证加密存储，GET 不回传明文
+                      {connection?.hasCredential ? '（当前平台已保存凭证，可不重复填写）' : ''}
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -457,7 +491,11 @@ export default function Settings() {
                     <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">平台</label>
                     <select
                       value={platformCode}
-                      onChange={(event) => setPlatformCode(event.target.value)}
+                      onChange={(event) => {
+                        const code = event.target.value
+                        const matched = connections.find((item) => item.platformCode === code) ?? null
+                        applyConnectionForm(matched, code)
+                      }}
                       className="w-full text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
                     >
                       <option value="douyin">抖音</option>
@@ -525,18 +563,52 @@ export default function Settings() {
               </div>
 
               <div className="bg-white border border-[#e5e7eb] rounded-xl p-5 space-y-3">
-                <h3 className="text-[13px] font-semibold text-[#0f1117]">连接与同步状态</h3>
-                <div className="text-[12px] text-[#374151] flex justify-between">
-                  <span>最近同步</span>
-                  <span className="font-mono">{formatSyncTime(connection?.lastSyncAt ?? null)}</span>
-                </div>
-                <div className="text-[12px] text-[#374151] flex justify-between">
-                  <span>同步结果</span>
-                  <span>{connection?.lastSyncStatus || '—'}</span>
-                </div>
-                <div className="text-[12px] text-[#374151] flex justify-between">
-                  <span>同步开关</span>
-                  <span>{connection?.syncEnabled ? '开启' : '关闭'}</span>
+                <h3 className="text-[13px] font-semibold text-[#0f1117]">已配置平台</h3>
+                {connections.length === 0 ? (
+                  <p className="text-[12px] text-[#9ca3af]">尚未保存任何平台连接</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {connections.map((item) => (
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          onClick={() => applyConnectionForm(item, item.platformCode)}
+                          className={`w-full text-left rounded-lg border px-3 py-2 ${
+                            connection?.id === item.id
+                              ? 'border-[#2563eb] bg-[#eff6ff]'
+                              : 'border-[#e5e7eb] hover:bg-[#f8f9fa]'
+                          }`}
+                        >
+                          <div className="text-[12px] font-medium text-[#0f1117]">
+                            {platformLabel(item.platformCode)}
+                            {item.storeName ? ` · ${item.storeName}` : ''}
+                          </div>
+                          <div className="text-[11px] text-[#6b7280] mt-0.5">
+                            {item.connectionStatus === 'connected' ? '已连接' : '未连接'}
+                            {' · '}
+                            {item.lastSyncStatus || '未同步'}
+                            {' · '}
+                            {formatSyncTime(item.lastSyncAt)}
+                          </div>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="border-t border-[#e5e7eb] pt-3 space-y-2">
+                  <h3 className="text-[13px] font-semibold text-[#0f1117]">当前编辑状态</h3>
+                  <div className="text-[12px] text-[#374151] flex justify-between">
+                    <span>最近同步</span>
+                    <span className="font-mono">{formatSyncTime(connection?.lastSyncAt ?? null)}</span>
+                  </div>
+                  <div className="text-[12px] text-[#374151] flex justify-between">
+                    <span>同步结果</span>
+                    <span>{connection?.lastSyncStatus || '—'}</span>
+                  </div>
+                  <div className="text-[12px] text-[#374151] flex justify-between">
+                    <span>同步开关</span>
+                    <span>{connection?.syncEnabled ? '开启' : '关闭'}</span>
+                  </div>
                 </div>
                 {syncJob ? (
                   <div className="text-[12px] text-[#374151] flex justify-between">

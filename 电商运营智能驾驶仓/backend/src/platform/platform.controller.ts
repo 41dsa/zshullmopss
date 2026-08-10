@@ -21,6 +21,19 @@ export class PlatformController {
     return { module: 'platform', status: 'ready' };
   }
 
+  @Get('connections')
+  @Roles('admin')
+  listConnections() {
+    return this.platformService.listConnections();
+  }
+
+  /** 首页分平台筛选用（不含凭证信息） */
+  @Get('connection-options')
+  @Roles('operator', 'ops_lead', 'boss', 'admin')
+  listConnectionOptions() {
+    return this.platformService.listConnectionOptions();
+  }
+
   @Get('connection')
   @Roles('admin')
   getConnection() {
@@ -36,7 +49,7 @@ export class PlatformController {
   @Post('sync')
   @Roles('admin')
   triggerSync(@Body() body: TriggerSyncDto) {
-    return this.platformSyncService.triggerSync(body.jobType);
+    return this.platformSyncService.triggerSync(body.jobType, body.connectionId);
   }
 
   @Get('sync/jobs/:jobId')

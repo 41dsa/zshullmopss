@@ -7,10 +7,12 @@ import {
 import {
   fetchDashboardOverview,
   fetchDiagnosisHighlights,
+  fetchPlatformConnectionOptions,
   fetchTodayTasks,
   type DashboardOverviewView,
   type DiagnosisHighlightView,
   type OpsTaskView,
+  type PlatformConnectionOption,
 } from '@/lib/api'
 import { formatCentsToYuan, formatChangeRate, formatDateTime, formatPercent } from '@/lib/format'
 
@@ -33,6 +35,16 @@ const orderData = [
   { day: '周六', orders: 610, returns: 28 },
   { day: '周日', orders: 490, returns: 22 },
 ]
+
+const PLATFORM_LABELS: Record<string, string> = {
+  douyin: '抖音',
+  pinduoduo: '拼多多',
+  xiaohongshu: '小红书',
+}
+
+function platformLabel(code: string): string {
+  return PLATFORM_LABELS[code] ?? code
+}
 
 type KpiCardView = {
   label: string
@@ -169,6 +181,8 @@ export default function Dashboard() {
   const [overview, setOverview] = useState<DashboardOverviewView | null>(null)
   const [overviewLoading, setOverviewLoading] = useState(true)
   const [overviewError, setOverviewError] = useState('')
+  const [connectionOptions, setConnectionOptions] = useState<PlatformConnectionOption[]>([])
+  const [overviewConnectionId, setOverviewConnectionId] = useState<number | null>(null)
   const [highlights, setHighlights] = useState<DiagnosisHighlightView[]>([])
   const [highlightsLoading, setHighlightsLoading] = useState(true)
   const [highlightsRefreshing, setHighlightsRefreshing] = useState(false)
@@ -180,11 +194,27 @@ export default function Dashboard() {
 
   useEffect(() => {
     let cancelled = false
+    async function loadConnectionOptions() {
+      try {
+        const list = await fetchPlatformConnectionOptions()
+        if (!cancelled) setConnectionOptions(list)
+      } catch {
+        if (!cancelled) setConnectionOptions([])
+      }
+    }
+    void loadConnectionOptions()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
     async function loadOverview() {
       setOverviewLoading(true)
       setOverviewError('')
       try {
-        const result = await fetchDashboardOverview('wow')
+        const result = await fetchDashboardOverview('wow', overviewConnectionId)
         if (!cancelled) setOverview(result)
       } catch (error) {
         if (!cancelled) {
@@ -199,7 +229,7 @@ export default function Dashboard() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [overviewConnectionId])
 
   async function loadHighlights(refresh = false) {
     if (refresh) setHighlightsRefreshing(true)
@@ -272,6 +302,34 @@ export default function Dashboard() {
           {overviewError}
         </div>
       ) : null}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div>
+          <h1 className="text-[16px] font-semibold text-[#0f1117]">今日经营概览</h1>
+          <p className="text-[11px] text-[#9ca3af] mt-0.5">
+            {overview?.connectionScope === 'single' ? '分平台口径' : '全平台汇总口径'}
+            {overview?.statDate ? ` · 统计日 ${overview.statDate}` : ''}
+          </p>
+        </div>
+        <label className="flex items-center gap-2 text-[12px] text-[#374151]">
+          <span className="text-[#6b7280]">数据范围</span>
+          <select
+            value={overviewConnectionId == null ? '' : String(overviewConnectionId)}
+            onChange={(event) => {
+              const value = event.target.value
+              setOverviewConnectionId(value ? Number(value) : null)
+            }}
+            className="text-[12px] px-3 py-1.5 bg-white border border-[#e5e7eb] rounded-lg"
+          >
+            <option value="">全部平台汇总</option>
+            {connectionOptions.map((item) => (
+              <option key={item.id} value={item.id}>
+                {platformLabel(item.platformCode)}
+                {item.storeName ? ` · ${item.storeName}` : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
       {/* KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {kpis.map(kpi => <KPICard key={kpi.label} {...kpi} />)}

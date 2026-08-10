@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -18,6 +18,13 @@ export interface PlatformConnectionView {
   hasCredential: boolean;
 }
 
+export interface PlatformConnectionOption {
+  id: number;
+  platformCode: string;
+  storeName: string | null;
+  connectionStatus: string;
+}
+
 @Injectable()
 export class PlatformService {
   constructor(
@@ -26,9 +33,36 @@ export class PlatformService {
     private readonly configService: ConfigService,
   ) {}
 
+  /** 管理端：完整连接列表（含 hasCredential） */
+  async listConnections(): Promise<{ list: PlatformConnectionView[] }> {
+    const rows = await this.connectionRepository.find({
+      order: { id: 'ASC' },
+    });
+    return { list: rows.map((row) => this.toView(row)) };
+  }
+
+  /** 首页筛选：轻量选项（运营角色可读） */
+  async listConnectionOptions(): Promise<{ list: PlatformConnectionOption[] }> {
+    const rows = await this.connectionRepository.find({
+      order: { id: 'ASC' },
+    });
+    return {
+      list: rows.map((row) => ({
+        id: Number(row.id),
+        platformCode: row.platformCode,
+        storeName: row.storeName,
+        connectionStatus: row.connectionStatus,
+      })),
+    };
+  }
+
+  /** 兼容旧客户端：返回 id 最小的一条 */
   async getConnection(): Promise<PlatformConnectionView | null> {
-    const connection = await this.findSingleton();
-    return connection ? this.toView(connection) : null;
+    const rows = await this.connectionRepository.find({
+      order: { id: 'ASC' },
+      take: 1,
+    });
+    return rows[0] ? this.toView(rows[0]) : null;
   }
 
   async upsertConnection(
@@ -36,7 +70,9 @@ export class PlatformService {
     actorUserId: number,
   ): Promise<PlatformConnectionView> {
     const credential = dto.authCredential?.trim() ?? '';
-    const existing = await this.findSingleton();
+    const existing = await this.connectionRepository.findOne({
+      where: { platformCode: dto.platformCode },
+    });
     const now = new Date();
 
     if (!credential && !existing?.authCredentialEnc) {
@@ -49,8 +85,6 @@ export class PlatformService {
       : existing!.authCredentialEnc;
 
     if (existing) {
-      // MVP：全局仅一条连接；切换平台时更新同一行，避免多活
-      existing.platformCode = dto.platformCode;
       existing.storeName = dto.storeName?.trim() || existing.storeName;
       existing.authCredentialEnc = enc;
       existing.syncEnabled = dto.syncEnabled;
@@ -79,12 +113,14 @@ export class PlatformService {
     return this.toView(saved);
   }
 
-  private async findSingleton(): Promise<PlatformConnection | null> {
-    const rows = await this.connectionRepository.find({
-      order: { id: 'ASC' },
-      take: 1,
+  async requireConnection(connectionId: number): Promise<PlatformConnection> {
+    const connection = await this.connectionRepository.findOne({
+      where: { id: String(connectionId) },
     });
-    return rows[0] ?? null;
+    if (!connection) {
+      throw new NotFoundException('平台连接不存在');
+    }
+    return connection;
   }
 
   private toView(connection: PlatformConnection): PlatformConnectionView {

@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { PLATFORM_ADAPTER } from './adapters/platform-adapter';
 import { MockPlatformAdapter } from './adapters/mock.adapter';
+import { PlatformAdapterRegistry } from './adapters/platform-adapter.registry';
 import { OrderDailyStat } from './entities/order-daily-stat.entity';
 import { PlatformConnection } from './entities/platform-connection.entity';
 import { PlatformSyncJob } from './entities/platform-sync-job.entity';
@@ -34,10 +34,7 @@ import { SyncWorkerService } from './sync/sync-worker.service';
     PlatformSyncService,
     SyncWorkerService,
     MockPlatformAdapter,
-    {
-      provide: PLATFORM_ADAPTER,
-      useExisting: MockPlatformAdapter,
-    },
+    PlatformAdapterRegistry,
   ],
   exports: [PlatformService, PlatformSyncService, TypeOrmModule],
 })
