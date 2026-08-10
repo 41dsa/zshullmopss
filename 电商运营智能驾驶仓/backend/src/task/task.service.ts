@@ -184,6 +184,9 @@ export class TaskService {
       dueAt?: string;
       steps: string[];
       productId?: number;
+      /** 默认 manual；诊断转任务传 ai_suggestion */
+      source?: 'manual' | 'ai_suggestion' | 'ai_auto';
+      diagnosisReportId?: number;
     },
   ): Promise<{ taskId: number }> {
     assertCanAccessTasks(user);
@@ -198,6 +201,11 @@ export class TaskService {
       throw new ForbiddenException('只能给自己创建任务');
     }
 
+    const source = body.source ?? 'manual';
+    if (source !== 'manual' && source !== 'ai_suggestion' && source !== 'ai_auto') {
+      throw new BadRequestException('无效的任务来源');
+    }
+
     const saved = await this.dataSource.transaction(async (manager) => {
       const taskRepo = manager.getRepository(OpsTask);
       const stepRepo = manager.getRepository(OpsTaskStep);
@@ -205,7 +213,7 @@ export class TaskService {
         taskRepo.create({
           title: body.title.trim().slice(0, 256),
           description: body.description?.trim() || null,
-          source: 'manual',
+          source,
           priority: body.priority,
           status: 'todo',
           assigneeId: String(assigneeId),
@@ -213,7 +221,8 @@ export class TaskService {
           dueAt: body.dueAt ? new Date(body.dueAt) : null,
           progressPercent: 0,
           productId: body.productId != null ? String(body.productId) : null,
-          diagnosisReportId: null,
+          diagnosisReportId:
+            body.diagnosisReportId != null ? String(body.diagnosisReportId) : null,
           aiSessionId: null,
           remindSent: false,
         }),

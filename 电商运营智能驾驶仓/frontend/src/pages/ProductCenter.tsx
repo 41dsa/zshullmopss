@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   createOptimizationPlan,
   createProductDiagnosis,
+  createTaskFromDiagnosis,
   fetchProductDetail,
   fetchProductDiagnoses,
   fetchProducts,
+  patchDiagnosisReport,
   type DiagnosisReportView,
   type ProductDetailView,
   type ProductListItemView,
@@ -152,6 +154,7 @@ function DiagnosisBody({
 }
 
 export default function ProductCenter() {
+  const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [list, setList] = useState<ProductListItemView[]>([])
   const [total, setTotal] = useState(0)
@@ -170,6 +173,16 @@ export default function ProductCenter() {
   const [diagnoseError, setDiagnoseError] = useState('')
   const [activeDiagnosis, setActiveDiagnosis] = useState<DiagnosisReportView | null>(null)
   const [diagnosisHistory, setDiagnosisHistory] = useState<DiagnosisReportView[]>([])
+  const [correcting, setCorrecting] = useState(false)
+  const [correctProblem, setCorrectProblem] = useState('')
+  const [correctReasons, setCorrectReasons] = useState('')
+  const [correctSuggestions, setCorrectSuggestions] = useState('')
+  const [correctLoading, setCorrectLoading] = useState(false)
+  const [correctMessage, setCorrectMessage] = useState('')
+  const [correctError, setCorrectError] = useState('')
+  const [createTaskLoading, setCreateTaskLoading] = useState(false)
+  const [createTaskMessage, setCreateTaskMessage] = useState('')
+  const [createTaskError, setCreateTaskError] = useState('')
   const [planLoading, setPlanLoading] = useState(false)
   const [planMessage, setPlanMessage] = useState('')
   const [planError, setPlanError] = useState('')
@@ -305,12 +318,105 @@ export default function ProductCenter() {
     }
   }, [activeDiagnosis?.id, detail?.latestDiagnosis?.id, detail?.basicInfo.id, selected?.id])
 
+  const openCorrectForm = useCallback((report: DiagnosisReportView | NonNullable<ProductDetailView['latestDiagnosis']>) => {
+    setCorrecting(true)
+    setCorrectMessage('')
+    setCorrectError('')
+    setCorrectProblem(report.problem)
+    setCorrectReasons(report.reasons.join('\n'))
+    setCorrectSuggestions(report.suggestions.join('\n'))
+  }, [])
+
+  const runPatchDiagnosis = useCallback(async () => {
+    const reportId = activeDiagnosis?.id ?? detail?.latestDiagnosis?.id
+    const productId = detail?.basicInfo.id ?? selected?.id
+    if (!reportId || !productId) {
+      setCorrectError('请先选择一条诊断报告')
+      return
+    }
+    const problem = correctProblem.trim()
+    const reasons = correctReasons
+      .split('\n')
+      .map((item) => item.trim())
+      .filter(Boolean)
+    const suggestions = correctSuggestions
+      .split('\n')
+      .map((item) => item.trim())
+      .filter(Boolean)
+    if (!problem) {
+      setCorrectError('问题不能为空')
+      return
+    }
+    setCorrectLoading(true)
+    setCorrectError('')
+    setCorrectMessage('')
+    try {
+      const patched = await patchDiagnosisReport(reportId, {
+        problem,
+        reasons,
+        suggestions,
+      })
+      setActiveDiagnosis(patched)
+      setCorrecting(false)
+      setCorrectMessage('纠偏已保存（证据未改动）')
+      const [freshDetail, history] = await Promise.all([
+        fetchProductDetail(productId),
+        fetchProductDiagnoses(productId, 1, 5),
+      ])
+      setDetail(freshDetail)
+      setDiagnosisHistory(history.list)
+    } catch (error) {
+      setCorrectError(error instanceof Error ? error.message : '纠偏保存失败')
+    } finally {
+      setCorrectLoading(false)
+    }
+  }, [
+    activeDiagnosis?.id,
+    detail?.latestDiagnosis?.id,
+    detail?.basicInfo.id,
+    selected?.id,
+    correctProblem,
+    correctReasons,
+    correctSuggestions,
+  ])
+
+  const runCreateTaskFromDiagnosis = useCallback(async () => {
+    const report = activeDiagnosis ?? detail?.latestDiagnosis
+    if (!report) {
+      setCreateTaskError('请先生成或选择一条诊断报告')
+      return
+    }
+    if (report.status !== 'succeeded' && report.status !== 'reused') {
+      setCreateTaskError('仅可对可用诊断创建任务')
+      return
+    }
+    const confirmed = window.confirm(
+      `确认为诊断编号 ${report.id} 创建任务草稿？\n将按建议生成步骤，不会自动修改平台商品。`,
+    )
+    if (!confirmed) return
+
+    setCreateTaskLoading(true)
+    setCreateTaskError('')
+    setCreateTaskMessage('')
+    try {
+      const result = await createTaskFromDiagnosis(report.id, {
+        title: report.problem.slice(0, 256),
+      })
+      setCreateTaskMessage(`任务已创建 · 编号 ${result.taskId}`)
+    } catch (error) {
+      setCreateTaskError(error instanceof Error ? error.message : '创建任务失败')
+    } finally {
+      setCreateTaskLoading(false)
+    }
+  }, [activeDiagnosis, detail?.latestDiagnosis])
+
   const basic = detail?.basicInfo ?? selected
   const selectedStatus = scoreStatus(basic?.aiScore ?? null)
   const diagnosisToShow = activeDiagnosis ?? detail?.latestDiagnosis ?? null
   const canCreatePlan =
     diagnosisToShow != null &&
     (diagnosisToShow.status === 'succeeded' || diagnosisToShow.status === 'reused')
+  const canCorrectOrCreateTask = canCreatePlan
 
   return (
     <div className="space-y-4 max-w-[1400px]">
@@ -519,7 +625,7 @@ export default function ProductCenter() {
             <ModuleCard
               title="5. AI 诊断"
               action={
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap justify-end">
                   <button
                     type="button"
                     disabled={diagnoseLoading}
@@ -536,6 +642,24 @@ export default function ProductCenter() {
                   >
                     强制刷新
                   </button>
+                  <button
+                    type="button"
+                    disabled={!canCorrectOrCreateTask || correctLoading || correcting}
+                    onClick={() => {
+                      if (diagnosisToShow) openCorrectForm(diagnosisToShow)
+                    }}
+                    className="text-[11px] px-2 py-1 rounded-md border border-[#e5e7eb] text-[#374151] hover:bg-[#f9fafb] disabled:opacity-50"
+                  >
+                    人工纠偏
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canCorrectOrCreateTask || createTaskLoading}
+                    onClick={() => void runCreateTaskFromDiagnosis()}
+                    className="text-[11px] px-2 py-1 rounded-md border border-[#fbbf24] text-[#92400e] bg-[#fffbeb] hover:bg-[#fef3c7] disabled:opacity-50"
+                  >
+                    {createTaskLoading ? '创建中…' : '创建任务'}
+                  </button>
                 </div>
               }
             >
@@ -545,8 +669,88 @@ export default function ProductCenter() {
               {diagnoseError ? (
                 <div className="text-[11px] text-[#dc2626] mb-2">{diagnoseError}</div>
               ) : null}
+              {correctMessage ? (
+                <div className="text-[11px] text-[#059669] mb-2">{correctMessage}</div>
+              ) : null}
+              {correctError ? (
+                <div className="text-[11px] text-[#dc2626] mb-2">{correctError}</div>
+              ) : null}
+              {createTaskMessage ? (
+                <div className="text-[11px] text-[#059669] mb-2 flex items-center gap-2 flex-wrap">
+                  <span>{createTaskMessage}</span>
+                  <button
+                    type="button"
+                    className="text-[#2563eb] hover:underline"
+                    onClick={() => {
+                      const match = createTaskMessage.match(/编号\s+(\d+)/)
+                      const taskId = match?.[1]
+                      if (taskId) navigate(`/tasks?taskId=${taskId}`)
+                      else navigate('/tasks')
+                    }}
+                  >
+                    前往任务中心
+                  </button>
+                </div>
+              ) : null}
+              {createTaskError ? (
+                <div className="text-[11px] text-[#dc2626] mb-2">{createTaskError}</div>
+              ) : null}
               {diagnosisToShow == null ? (
                 <EmptyBlock text="暂无诊断报告，点击「触发诊断」生成" />
+              ) : correcting ? (
+                <div className="space-y-2 text-[12px]">
+                  <div className="text-[11px] text-[#9ca3af]">
+                    纠偏编号 {diagnosisToShow.id} · 证据保留不改 · 每行一条原因/建议
+                  </div>
+                  <label className="block">
+                    <span className="text-[11px] text-[#9ca3af]">问题</span>
+                    <textarea
+                      value={correctProblem}
+                      onChange={(event) => setCorrectProblem(event.target.value)}
+                      rows={2}
+                      className="mt-1 w-full rounded-lg border border-[#e5e7eb] px-2.5 py-2 text-[12px] text-[#0f1117]"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] text-[#9ca3af]">原因（每行一条）</span>
+                    <textarea
+                      value={correctReasons}
+                      onChange={(event) => setCorrectReasons(event.target.value)}
+                      rows={3}
+                      className="mt-1 w-full rounded-lg border border-[#e5e7eb] px-2.5 py-2 text-[12px] text-[#0f1117]"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] text-[#9ca3af]">建议（每行一条）</span>
+                    <textarea
+                      value={correctSuggestions}
+                      onChange={(event) => setCorrectSuggestions(event.target.value)}
+                      rows={3}
+                      className="mt-1 w-full rounded-lg border border-[#e5e7eb] px-2.5 py-2 text-[12px] text-[#0f1117]"
+                    />
+                  </label>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={correctLoading}
+                      onClick={() => void runPatchDiagnosis()}
+                      className="text-[11px] px-2.5 py-1 rounded-md bg-[#2563eb] text-white hover:bg-[#1d4ed8] disabled:opacity-50"
+                    >
+                      {correctLoading ? '保存中…' : '保存纠偏'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={correctLoading}
+                      onClick={() => {
+                        setCorrecting(false)
+                        setCorrectError('')
+                      }}
+                      className="text-[11px] px-2.5 py-1 rounded-md border border-[#e5e7eb] text-[#374151] hover:bg-[#f9fafb]"
+                    >
+                      取消
+                    </button>
+                  </div>
+                </div>
               ) : (
                 <DiagnosisBody
                   report={diagnosisToShow}

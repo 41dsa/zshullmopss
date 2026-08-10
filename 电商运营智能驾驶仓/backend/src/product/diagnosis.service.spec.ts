@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { ConfigService } from '@nestjs/config';
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Repository } from 'typeorm';
+import { RequestUser } from '../auth/jwt.strategy';
 import { AgentWorkerClient } from '../common/agent/agent-worker.client';
 import { DiagnosisReport } from '../platform/entities/diagnosis-report.entity';
 import { ProductOperationLog } from '../platform/entities/product-operation-log.entity';
 import { Product } from '../platform/entities/product.entity';
 import { AuditLog } from '../task/entities/audit-log.entity';
+import { TaskService } from '../task/task.service';
 import { DiagnosisService } from './diagnosis.service';
 
 describe('DiagnosisService', () => {
@@ -36,6 +38,9 @@ describe('DiagnosisService', () => {
       return fallback;
     }),
   };
+  const taskService = {
+    createManualTask: jest.fn<(...args: unknown[]) => Promise<{ taskId: number }>>(),
+  };
 
   let service: DiagnosisService;
 
@@ -48,6 +53,7 @@ describe('DiagnosisService', () => {
       auditLogRepository as unknown as Repository<AuditLog>,
       agentWorkerClient as unknown as AgentWorkerClient,
       configService as unknown as ConfigService,
+      taskService as unknown as TaskService,
     );
   });
 
@@ -198,5 +204,95 @@ describe('DiagnosisService', () => {
     const report = await service.getDiagnosis(8);
     expect(report.id).toBe(8);
     expect(report.reasons).toEqual(['a']);
+  });
+
+  it('patches diagnosis texts and keeps evidence', async () => {
+    const row = {
+      id: '8',
+      productId: '2',
+      rangeStart: '2026-08-01',
+      rangeEnd: '2026-08-07',
+      problem: '旧问题',
+      reasonJson: ['旧原因'],
+      suggestionsJson: ['旧建议'],
+      priority: 'high',
+      evidenceJson: [{ metricName: 'conversion_rate', value: 0.02 }],
+      status: 'succeeded',
+      reuseOfReportId: null,
+      createdBy: '1',
+      createdAt: new Date('2026-08-10T01:00:00.000Z'),
+    } as DiagnosisReport;
+    diagnosisRepository.findOne.mockResolvedValue(row);
+    diagnosisRepository.save.mockImplementation(async (value) => value as DiagnosisReport);
+
+    const patched = await service.patchDiagnosis(8, 3, {
+      problem: '人工修正问题',
+      suggestions: ['新建议 A', '新建议 B'],
+    });
+    expect(patched.problem).toBe('人工修正问题');
+    expect(patched.suggestions).toEqual(['新建议 A', '新建议 B']);
+    expect(patched.reasons).toEqual(['旧原因']);
+    expect(patched.evidence).toEqual([{ metricName: 'conversion_rate', value: 0.02 }]);
+    expect(operationLogRepository.save).toHaveBeenCalled();
+    expect(auditLogRepository.save).toHaveBeenCalled();
+  });
+
+  it('rejects empty patch body', async () => {
+    diagnosisRepository.findOne.mockResolvedValue({
+      id: '8',
+      status: 'succeeded',
+      problem: 'x',
+      reasonJson: [],
+      suggestionsJson: [],
+      evidenceJson: [],
+      productId: '2',
+      priority: 'medium',
+      rangeStart: null,
+      rangeEnd: null,
+      reuseOfReportId: null,
+      createdBy: null,
+      createdAt: new Date(),
+    } as DiagnosisReport);
+    await expect(service.patchDiagnosis(8, 1, {})).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('creates task from diagnosis with ai_suggestion source', async () => {
+    diagnosisRepository.findOne.mockResolvedValue({
+      id: '8',
+      productId: '2',
+      problem: '转化偏低',
+      reasonJson: ['卖点弱'],
+      suggestionsJson: ['改主图', '补促销'],
+      priority: 'high',
+      status: 'succeeded',
+      evidenceJson: [],
+      rangeStart: null,
+      rangeEnd: null,
+      reuseOfReportId: null,
+      createdBy: null,
+      createdAt: new Date(),
+    } as DiagnosisReport);
+    taskService.createManualTask.mockResolvedValue({ taskId: 501 });
+
+    const user: RequestUser = {
+      id: 3,
+      username: 'operator1',
+      displayName: '运营小王',
+      roleCodes: ['operator'],
+    };
+    const result = await service.createTaskFromDiagnosis(8, user, {});
+    expect(result).toEqual({ taskId: 501 });
+    expect(taskService.createManualTask).toHaveBeenCalledWith(
+      user,
+      expect.objectContaining({
+        title: '转化偏低',
+        priority: 'high',
+        steps: ['改主图', '补促销'],
+        productId: 2,
+        source: 'ai_suggestion',
+        diagnosisReportId: 8,
+      }),
+    );
+    expect(operationLogRepository.save).toHaveBeenCalled();
   });
 });

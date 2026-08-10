@@ -7,12 +7,14 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, MoreThan, Repository } from 'typeorm';
+import { RequestUser } from '../auth/jwt.strategy';
 import { AgentWorkerClient } from '../common/agent/agent-worker.client';
 import { PRODUCT_METRICS_LOOKBACK_DAYS } from '../data/data.service';
 import { DiagnosisReport } from '../platform/entities/diagnosis-report.entity';
 import { ProductOperationLog } from '../platform/entities/product-operation-log.entity';
 import { Product } from '../platform/entities/product.entity';
 import { AuditLog } from '../task/entities/audit-log.entity';
+import { TaskService } from '../task/task.service';
 
 /** 短时窗复用默认小时数 */
 export const DEFAULT_DIAGNOSIS_REUSE_HOURS = 6;
@@ -68,6 +70,7 @@ export class DiagnosisService {
     private readonly auditLogRepository: Repository<AuditLog>,
     private readonly agentWorkerClient: AgentWorkerClient,
     private readonly configService: ConfigService,
+    private readonly taskService: TaskService,
   ) {}
 
   async createDiagnosis(
@@ -175,13 +178,128 @@ export class DiagnosisService {
   }
 
   async getDiagnosis(reportId: number): Promise<DiagnosisReportView> {
+    const report = await this.requireReport(reportId);
+    return toDiagnosisView(report);
+  }
+
+  /**
+   * 人工纠偏问题/原因/建议文本；保留 evidence 与 priority。
+   * 不改平台商品数据。
+   */
+  async patchDiagnosis(
+    reportId: number,
+    userId: number,
+    body: { problem?: string; reasons?: string[]; suggestions?: string[] },
+  ): Promise<DiagnosisReportView> {
+    const report = await this.requireReport(reportId);
+    if (report.status !== 'succeeded' && report.status !== 'reused') {
+      throw new BadRequestException('仅可纠偏已成功或沿用的诊断报告');
+    }
+
+    const hasProblem = body.problem !== undefined;
+    const hasReasons = body.reasons !== undefined;
+    const hasSuggestions = body.suggestions !== undefined;
+    if (!hasProblem && !hasReasons && !hasSuggestions) {
+      throw new BadRequestException('请至少提供 problem、reasons、suggestions 之一');
+    }
+
+    if (hasProblem) {
+      const problem = String(body.problem ?? '').trim();
+      if (!problem) {
+        throw new BadRequestException('problem 不能为空');
+      }
+      report.problem = problem.slice(0, 512);
+    }
+    if (hasReasons) {
+      report.reasonJson = asStringList(body.reasons);
+    }
+    if (hasSuggestions) {
+      report.suggestionsJson = asStringList(body.suggestions);
+    }
+
+    const saved = await this.diagnosisRepository.save(report);
+    await this.writeSideEffects({
+      productId: saved.productId,
+      userId,
+      report: saved,
+      success: true,
+      action: 'product.diagnose.patch',
+      inputSummary: `reportId=${reportId};fields=${[
+        hasProblem ? 'problem' : null,
+        hasReasons ? 'reasons' : null,
+        hasSuggestions ? 'suggestions' : null,
+      ]
+        .filter(Boolean)
+        .join(',')}`,
+      outputSummary: `reportId=${saved.id};status=${saved.status};problemLen=${saved.problem.length}`,
+    });
+    return toDiagnosisView(saved);
+  }
+
+  /**
+   * 基于诊断一键创建任务草稿（人工确认后调用）。
+   * source=ai_suggestion；不自动改平台商品。
+   */
+  async createTaskFromDiagnosis(
+    reportId: number,
+    user: RequestUser,
+    body: { assigneeId?: number; dueAt?: string; title?: string },
+  ): Promise<{ taskId: number }> {
+    const report = await this.requireReport(reportId);
+    if (report.status !== 'succeeded' && report.status !== 'reused') {
+      throw new BadRequestException('仅可对已成功或沿用的诊断创建任务');
+    }
+
+    const suggestions = Array.isArray(report.suggestionsJson) ? report.suggestionsJson : [];
+    const reasons = Array.isArray(report.reasonJson) ? report.reasonJson : [];
+    const steps =
+      suggestions.length > 0
+        ? suggestions
+        : reasons.length > 0
+          ? reasons
+          : [report.problem];
+
+    const title = (body.title?.trim() || report.problem).slice(0, 256);
+    const descriptionParts = [
+      `诊断编号 ${report.id}`,
+      `问题：${report.problem}`,
+      reasons.length > 0 ? `原因：${reasons.join('；')}` : null,
+    ].filter(Boolean);
+
+    const priority = normalizePriority(report.priority);
+    const { taskId } = await this.taskService.createManualTask(user, {
+      title,
+      description: descriptionParts.join('\n'),
+      priority,
+      assigneeId: body.assigneeId,
+      dueAt: body.dueAt,
+      steps,
+      productId: Number(report.productId),
+      source: 'ai_suggestion',
+      diagnosisReportId: Number(report.id),
+    });
+
+    await this.writeSideEffects({
+      productId: report.productId,
+      userId: Number(user.id),
+      report,
+      success: true,
+      action: 'product.diagnose.create_task',
+      inputSummary: `reportId=${reportId};assigneeId=${body.assigneeId ?? user.id}`,
+      outputSummary: `reportId=${report.id};taskId=${taskId};source=ai_suggestion`,
+    });
+
+    return { taskId };
+  }
+
+  private async requireReport(reportId: number): Promise<DiagnosisReport> {
     const report = await this.diagnosisRepository.findOne({
       where: { id: String(reportId) },
     });
     if (!report) {
       throw new NotFoundException('诊断报告不存在');
     }
-    return toDiagnosisView(report);
+    return report;
   }
 
   private async findReusableReport(productId: string): Promise<DiagnosisReport | null> {

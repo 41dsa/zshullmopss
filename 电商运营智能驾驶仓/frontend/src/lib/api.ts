@@ -1103,6 +1103,48 @@ export async function fetchDiagnosisReport(reportId: number): Promise<DiagnosisR
   return request<DiagnosisReportView>(`/api/v1/diagnoses/${reportId}`)
 }
 
+export async function patchDiagnosisReport(
+  reportId: number,
+  body: { problem?: string; reasons?: string[]; suggestions?: string[] },
+): Promise<DiagnosisReportView> {
+  if (USE_MOCK) {
+    await delay(250)
+    return {
+      id: reportId,
+      productId: 1,
+      rangeStart: null,
+      rangeEnd: null,
+      problem: body.problem ?? '模拟报告（已纠偏）',
+      reasons: body.reasons ?? ['模拟原因'],
+      suggestions: body.suggestions ?? ['模拟建议'],
+      priority: 'high',
+      evidence: [{ metricName: 'conversion_rate', value: 0.02 }],
+      status: 'succeeded',
+      reuseOfReportId: null,
+      createdBy: 1,
+      createdAt: new Date().toISOString(),
+    }
+  }
+  return request<DiagnosisReportView>(`/api/v1/diagnoses/${reportId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  })
+}
+
+export async function createTaskFromDiagnosis(
+  reportId: number,
+  body?: { assigneeId?: number; dueAt?: string; title?: string },
+): Promise<{ taskId: number }> {
+  if (USE_MOCK) {
+    await delay(250)
+    return { taskId: Math.floor(Math.random() * 10000) + 200 }
+  }
+  return request<{ taskId: number }>(`/api/v1/diagnoses/${reportId}/create-task`, {
+    method: 'POST',
+    body: JSON.stringify(body ?? {}),
+  })
+}
+
 export interface OptimizationPlanView {
   id: number
   diagnosisReportId: number

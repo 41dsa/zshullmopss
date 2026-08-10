@@ -7,6 +7,7 @@ import { ProductOperationLog } from '../platform/entities/product-operation-log.
 import { ProductReviewSummary } from '../platform/entities/product-review-summary.entity';
 import { Product } from '../platform/entities/product.entity';
 import { AuditLog } from '../task/entities/audit-log.entity';
+import { TaskModule } from '../task/task.module';
 import { DiagnosisController } from './diagnosis.controller';
 import { DiagnosisService } from './diagnosis.service';
 import { OptimizationPlanService } from './optimization-plan.service';
@@ -15,6 +16,7 @@ import { ProductService } from './product.service';
 
 @Module({
   imports: [
+    TaskModule,
     TypeOrmModule.forFeature([
       Product,
       ProductDailyStat,
