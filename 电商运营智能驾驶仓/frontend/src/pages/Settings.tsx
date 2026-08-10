@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/auth/AuthContext'
 import {
   fetchAiConfig,
+  fetchAgentMarketCatalog,
   fetchAuditLogs,
   fetchPlatformConnections,
   fetchPlatformSyncJob,
@@ -10,7 +11,9 @@ import {
   saveAiConfig,
   savePlatformConnection,
   triggerPlatformSync,
+  updateAgentMarketCatalog,
   updateUserRoles,
+  type AgentCatalogItem,
   type AuditLogItem,
   type MemberUser,
   type PlatformConnectionView,
@@ -99,7 +102,7 @@ function formatSyncJobLine(job: PlatformSyncJobView): string {
   return `#${job.jobId} ${title} · ${syncJobStatusLabel(job.status)}`
 }
 
-type SettingsTab = 'platform' | 'members' | 'ai' | 'audit'
+type SettingsTab = 'platform' | 'members' | 'ai' | 'agents' | 'audit'
 
 const ALL_ROLES: { code: RoleCode; label: string }[] = [
   { code: 'operator', label: '运营人员' },
@@ -109,7 +112,15 @@ const ALL_ROLES: { code: RoleCode; label: string }[] = [
 ]
 
 function parseSettingsTab(raw: string | null): SettingsTab {
-  if (raw === 'members' || raw === 'ai' || raw === 'audit' || raw === 'platform') return raw
+  if (
+    raw === 'members' ||
+    raw === 'ai' ||
+    raw === 'agents' ||
+    raw === 'audit' ||
+    raw === 'platform'
+  ) {
+    return raw
+  }
   return 'platform'
 }
 
@@ -132,6 +143,8 @@ function platformLabel(code: string): string {
  * 「平台连接」Tab：复用 /platform/*，仅 admin。
  * 「权限管理」Tab：复用 /users*，仅 admin。
  * 「AI 配置」Tab：复用 /settings/ai-config，仅 admin。
+ * 「Agent 市场」Tab：复用 /agent-market/*，仅 admin。
+ * 「审计日志」Tab：复用 /settings/audit-logs，仅 admin。
  */
 export default function Settings() {
   const { hasRole } = useAuth()
@@ -175,6 +188,11 @@ export default function Settings() {
   const [aiError, setAiError] = useState('')
   const [savingAi, setSavingAi] = useState(false)
   const [savedTip, setSavedTip] = useState('')
+  const [agentCatalog, setAgentCatalog] = useState<AgentCatalogItem[]>([])
+  const [agentsLoading, setAgentsLoading] = useState(false)
+  const [agentsError, setAgentsError] = useState('')
+  const [savingAgentCode, setSavingAgentCode] = useState<string | null>(null)
+  const [quotaDrafts, setQuotaDrafts] = useState<Record<string, string>>({})
   const [members, setMembers] = useState<MemberUser[]>([])
   const [membersTotal, setMembersTotal] = useState(0)
   const [membersKeyword, setMembersKeyword] = useState('')
@@ -199,6 +217,7 @@ export default function Settings() {
     { id: 'platform', label: '平台连接', adminOnly: true },
     { id: 'members', label: '权限管理', adminOnly: true },
     { id: 'ai', label: 'AI 配置', adminOnly: true },
+    { id: 'agents', label: 'Agent 市场', adminOnly: true },
     { id: 'audit', label: '审计日志', adminOnly: true },
   ]
 
@@ -333,6 +352,35 @@ export default function Settings() {
   }, [isAdmin, tab])
 
   useEffect(() => {
+    if (!isAdmin || tab !== 'agents') return
+    let cancelled = false
+    async function loadAgentCatalog() {
+      setAgentsLoading(true)
+      setAgentsError('')
+      try {
+        const result = await fetchAgentMarketCatalog()
+        if (cancelled) return
+        setAgentCatalog(result.list)
+        const drafts: Record<string, string> = {}
+        for (const item of result.list) {
+          drafts[item.agentCode] = String(item.quotaDaily)
+        }
+        setQuotaDrafts(drafts)
+      } catch (error) {
+        if (!cancelled) {
+          setAgentsError(error instanceof Error ? error.message : '加载 Agent 市场失败')
+        }
+      } finally {
+        if (!cancelled) setAgentsLoading(false)
+      }
+    }
+    void loadAgentCatalog()
+    return () => {
+      cancelled = true
+    }
+  }, [isAdmin, tab])
+
+  useEffect(() => {
     if (!isAdmin || tab !== 'audit') return
     let cancelled = false
     async function loadAuditLogs() {
@@ -448,6 +496,30 @@ export default function Settings() {
     }
   }
 
+  const applyAgentCatalogUpdate = async (
+    agentCode: string,
+    body: { enabled?: boolean; quotaDaily?: number },
+  ) => {
+    setSavingAgentCode(agentCode)
+    setAgentsError('')
+    setSavedTip('')
+    try {
+      const updated = await updateAgentMarketCatalog(agentCode, body)
+      setAgentCatalog((current) =>
+        current.map((item) => (item.agentCode === agentCode ? updated : item)),
+      )
+      setQuotaDrafts((current) => ({
+        ...current,
+        [agentCode]: String(updated.quotaDaily),
+      }))
+      setSavedTip(`已更新 ${updated.name}（${updated.enabled ? '已上架' : '已下架'}）`)
+    } catch (error) {
+      setAgentsError(error instanceof Error ? error.message : '更新 Agent 失败')
+    } finally {
+      setSavingAgentCode(null)
+    }
+  }
+
   const handleSaveConnection = async () => {
     const trimmed = credential.trim()
     if (!trimmed && !connection?.hasCredential) {
@@ -549,13 +621,13 @@ export default function Settings() {
 
   return (
     <div className="space-y-4 max-w-[1400px]">
-      <div className="flex items-center gap-1 bg-white border border-[#e5e7eb] rounded-xl p-1">
+      <div className="flex flex-wrap items-center gap-1 bg-white border border-[#e5e7eb] rounded-xl p-1">
         {visibleTabs.map((item) => (
           <button
             key={item.id}
             type="button"
             onClick={() => switchTab(item.id)}
-            className={`flex-1 py-2 rounded-lg text-[12px] font-medium transition-all ${
+            className={`min-w-[5.5rem] flex-1 py-2 px-2 rounded-lg text-[12px] font-medium transition-all ${
               tab === item.id ? 'bg-[#2563eb] text-white' : 'text-[#6b7280] hover:bg-[#f4f5f7]'
             }`}
           >
@@ -1167,11 +1239,20 @@ export default function Settings() {
               </div>
 
               <div className="border-t border-[#e5e7eb] pt-4 space-y-3">
-                <div>
-                  <h3 className="text-[13px] font-semibold text-[#0f1117]">多 Agent 自由协作（T3-05）</h3>
-                  <p className="text-[11px] text-[#9ca3af] mt-0.5">
-                    固定五场景仍走原路由。开启后，AI 助手可发起动态专家协作与冲突消解；仅读 Tool，不含平台写。
-                  </p>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-[13px] font-semibold text-[#0f1117]">多 Agent 自由协作（T3-05）</h3>
+                    <p className="text-[11px] text-[#9ca3af] mt-0.5">
+                      固定五场景仍走原路由。开启后，AI 助手可发起动态专家协作与冲突消解；仅读 Tool，不含平台写。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => switchTab('agents')}
+                    className="shrink-0 px-3 py-1.5 text-[12px] font-medium border border-[#2563eb] text-[#2563eb] rounded-lg hover:bg-[#eff6ff]"
+                  >
+                    打开 Agent 市场
+                  </button>
                 </div>
                 <div>
                   <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">协作开关</label>
@@ -1213,6 +1294,120 @@ export default function Settings() {
               </div>
             </div>
           )}
+        </div>
+      ) : null}
+
+      {isAdmin && tab === 'agents' ? (
+        <div className="space-y-3">
+          {agentsError ? (
+            <div className="text-[12px] text-[#dc2626] bg-[#fff1f2] border border-[#fecdd3] rounded-lg px-3 py-2">
+              {agentsError}
+            </div>
+          ) : null}
+          <div className="bg-white border border-[#e5e7eb] rounded-xl overflow-hidden">
+            <div className="px-5 pt-5 pb-4 border-b border-[#e5e7eb]">
+              <h2 className="text-[14px] font-semibold text-[#0f1117]">Agent 市场</h2>
+              <p className="text-[11px] text-[#9ca3af] mt-0.5">
+                上下架协作专家并配置日调用配额。多 Agent 协作仅选用已启用且未超配额的专家；不含平台写
+                Tool。深链 /settings?tab=agents
+              </p>
+            </div>
+            {agentsLoading ? (
+              <div className="px-5 py-8 text-[12px] text-[#9ca3af]">加载中…</div>
+            ) : agentCatalog.length === 0 ? (
+              <div className="px-5 py-8 text-[12px] text-[#9ca3af]">暂无 Agent 目录</div>
+            ) : (
+              <div className="divide-y divide-[#f3f4f6]">
+                {agentCatalog.map((item) => {
+                  const quotaDraft = quotaDrafts[item.agentCode] ?? String(item.quotaDaily)
+                  const quotaChanged = Number(quotaDraft) !== item.quotaDaily
+                  return (
+                    <div key={item.agentCode} className="px-5 py-4 space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h3 className="text-[13px] font-semibold text-[#0f1117]">{item.name}</h3>
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded ${
+                                item.enabled
+                                  ? 'bg-[#ecfdf5] text-[#059669]'
+                                  : 'bg-[#f3f4f6] text-[#6b7280]'
+                              }`}
+                            >
+                              {item.enabled ? '已上架' : '已下架'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#9ca3af] mt-0.5">
+                            {item.agentCode}
+                            {item.description ? ` · ${item.description}` : ''}
+                          </p>
+                          <p className="text-[11px] text-[#6b7280] mt-1">
+                            Tools：{item.tools.join(', ') || '—'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={savingAgentCode === item.agentCode}
+                          onClick={() =>
+                            void applyAgentCatalogUpdate(item.agentCode, {
+                              enabled: !item.enabled,
+                            })
+                          }
+                          className="px-3 py-1.5 text-[12px] font-medium border border-[#e5e7eb] rounded-lg hover:bg-[#f8f9fa] disabled:opacity-50"
+                        >
+                          {item.enabled ? '下架' : '上架'}
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap items-end gap-3">
+                        <div>
+                          <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">
+                            日配额（0=不限）
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={quotaDraft}
+                            onChange={(event) =>
+                              setQuotaDrafts((current) => ({
+                                ...current,
+                                [item.agentCode]: event.target.value,
+                              }))
+                            }
+                            className="w-28 text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={
+                            savingAgentCode === item.agentCode || !quotaChanged || quotaDraft === ''
+                          }
+                          onClick={() => {
+                            const nextQuota = Number(quotaDraft)
+                            if (!Number.isFinite(nextQuota) || nextQuota < 0) {
+                              setAgentsError('日配额须为 >= 0 的整数')
+                              return
+                            }
+                            void applyAgentCatalogUpdate(item.agentCode, {
+                              quotaDaily: Math.trunc(nextQuota),
+                            })
+                          }}
+                          className="px-3 py-2 text-[12px] font-medium bg-[#2563eb] text-white rounded-lg hover:bg-[#1d4ed8] disabled:opacity-50"
+                        >
+                          保存配额
+                        </button>
+                        <div className="text-[11px] text-[#6b7280] pb-2">
+                          今日已用 {item.todayUsage}
+                          {item.remainingQuota == null
+                            ? ' · 不限'
+                            : ` · 剩余 ${item.remainingQuota}`}
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
         </div>
       ) : null}
 

@@ -44,13 +44,25 @@ class Orchestrator:
             assert_tool_allowed(name)
         return tools
 
-    def plan_collaboration_agents(self, question: str) -> list[str]:
-        """根据问题关键词动态选定专家 Agent（可插拔；非固定五场景）。"""
-        from app.agents.collaborate import SPECIALIST_REGISTRY
+    def plan_collaboration_agents(
+        self,
+        question: str,
+        allowed_agents: list[dict[str, Any]] | None = None,
+    ) -> list[str]:
+        """根据问题关键词动态选定专家 Agent；可被市场白名单过滤（T3-06）。"""
+        from app.agents.collaborate import SPECIALIST_REGISTRY, build_registry_from_market
+
+        registry = (
+            build_registry_from_market(allowed_agents)
+            if allowed_agents
+            else SPECIALIST_REGISTRY
+        )
+        if not registry:
+            return []
 
         text = (question or "").lower()
         scored: list[tuple[int, str]] = []
-        for code, meta in SPECIALIST_REGISTRY.items():
+        for code, meta in registry.items():
             score = 0
             for kw in meta.get("keywords") or ():
                 if str(kw).lower() in text:
@@ -60,8 +72,9 @@ class Orchestrator:
         scored.sort(key=lambda item: (-item[0], item[1]))
         if scored:
             return [code for _, code in scored[:3]]
-        # 默认双专家，保证非固定问题也能协作
-        return ["sales_analyst", "product_analyst"]
+        # 默认取市场上可用的前两个
+        codes = list(registry.keys())
+        return codes[:2] if codes else []
 
     def assert_assistant_scene(self, scene_code: str) -> None:
         if scene_code not in ASSISTANT_SCENE_CODES:

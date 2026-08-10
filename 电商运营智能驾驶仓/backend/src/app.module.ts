@@ -12,6 +12,7 @@ import { ProductModule } from './product/product.module';
 import { AdsModule } from './ads/ads.module';
 import { AutoExecModule } from './auto-exec/auto-exec.module';
 import { AgentCollabModule } from './agent-collab/agent-collab.module';
+import { AgentMarketModule } from './agent-market/agent-market.module';
 import { ContentModule } from './content/content.module';
 import { TaskModule } from './task/task.module';
 import { NotificationModule } from './notification/notification.module';
@@ -55,6 +56,7 @@ import { AgentWorkerModule } from './common/agent/agent-worker.module';
     AdsModule,
     AutoExecModule,
     AgentCollabModule,
+    AgentMarketModule,
     ContentModule,
     TaskModule,
     NotificationModule,

@@ -30,7 +30,7 @@ export const PAGE_SUBTITLES: Record<PageId, string> = {
   'ads-center': '受控投放与预算风控（Mock）',
   'content-center': 'AI 内容生成与管理',
   'task-center': '工作流与任务闭环',
-  settings: '平台连接、权限与 AI 配置',
+  settings: '平台连接、权限、AI 配置与 Agent 市场',
 }
 
 export function pathToPageId(pathname: string): PageId {

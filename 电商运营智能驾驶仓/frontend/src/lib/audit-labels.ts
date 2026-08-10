@@ -9,6 +9,7 @@ const MODULE_LABELS: Record<string, string> = {
   platform: '平台接入',
   ads: '投放中心',
   auto_exec: '自动执行',
+  agent_market: 'Agent 市场',
   auth: '登录鉴权',
 }
 
@@ -42,6 +43,7 @@ const ACTION_LABELS: Record<string, string> = {
   'auto_exec.write.apply': '自动执行应用写入',
   'auto_exec.fallback': '自动执行回退人工',
   'ai_config.update': '更新 AI 配置',
+  'agent_market.catalog.update': '更新 Agent 目录',
 }
 
 const FIELD_LABELS: Record<string, string> = {
@@ -125,6 +127,7 @@ export const AUDIT_MODULE_FILTER_OPTIONS: { value: string; label: string }[] = [
   { value: 'assistant', label: 'AI 助手' },
   { value: 'task', label: '任务中心' },
   { value: 'settings', label: '系统设置' },
+  { value: 'agent_market', label: 'Agent 市场' },
 ]
 
 export function auditModuleLabel(moduleCode: string): string {

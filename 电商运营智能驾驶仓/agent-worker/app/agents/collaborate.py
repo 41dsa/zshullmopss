@@ -14,7 +14,7 @@ from app.orchestrator import Orchestrator
 from app.tools import nest_client
 from app.tools.registry import assert_tool_allowed
 
-# 可插拔专家注册表（T3-06 可外置为市场）
+# 可插拔专家注册表（本地回退；市场启用集优先）
 SPECIALIST_REGISTRY: dict[str, dict[str, Any]] = {
     "sales_analyst": {
         "label": "销售分析 Agent",
@@ -34,6 +34,33 @@ SPECIALIST_REGISTRY: dict[str, dict[str, Any]] = {
 }
 
 
+def build_registry_from_market(
+    allowed_agents: list[dict[str, Any]] | None,
+) -> dict[str, dict[str, Any]]:
+    """将 Nest Agent 市场启用目录转为协作注册表。"""
+    if not allowed_agents:
+        return {}
+    registry: dict[str, dict[str, Any]] = {}
+    for item in allowed_agents:
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("agentCode") or item.get("agent_code") or "").strip()
+        if not code:
+            continue
+        tools = item.get("tools") or SPECIALIST_REGISTRY.get(code, {}).get("tools") or []
+        keywords = (
+            item.get("keywords")
+            or SPECIALIST_REGISTRY.get(code, {}).get("keywords")
+            or ()
+        )
+        registry[code] = {
+            "label": str(item.get("name") or SPECIALIST_REGISTRY.get(code, {}).get("label") or code),
+            "tools": list(tools),
+            "keywords": tuple(keywords),
+        }
+    return registry
+
+
 async def run_collaboration(
     settings: Settings,
     llm: LlmClient,
@@ -50,22 +77,40 @@ async def run_collaboration(
     product_id_int = int(product_id) if product_id is not None else None
     max_rounds = max(2, min(8, int(max_rounds or 4)))
 
+    allowed_raw = payload.get("allowedAgents") or payload.get("allowed_agents")
+    allowed_agents = allowed_raw if isinstance(allowed_raw, list) else None
+    registry = (
+        build_registry_from_market(allowed_agents)
+        if allowed_agents is not None
+        else SPECIALIST_REGISTRY
+    )
+    if allowed_agents is not None and not registry:
+        return {
+            "status": "error",
+            "message": "no enabled agents in market catalog",
+            "mode": "collaborate",
+        }
+
     messages: list[dict[str, Any]] = []
     round_no = 0
 
-    # Round 0: Planner 动态规划
-    planned_agents = orchestrator.plan_collaboration_agents(question)
+    # Round 0: Planner 动态规划（受市场启用集约束）
+    planned_agents = orchestrator.plan_collaboration_agents(
+        question,
+        allowed_agents=allowed_agents if allowed_agents is not None else None,
+    )
+    # 仅保留注册表内代码
+    planned_agents = [code for code in planned_agents if code in registry]
     if not planned_agents:
-        planned_agents = ["sales_analyst", "product_analyst"]
-    planned_agents = planned_agents[: max(2, min(3, max_rounds - 1))]
+        planned_agents = list(registry.keys())[:2]
+    planned_agents = planned_agents[: max(1, min(3, max_rounds - 1))]
 
     plan = {
         "planner": "planner",
         "agents": planned_agents,
-        "labels": [
-            SPECIALIST_REGISTRY.get(code, {}).get("label", code) for code in planned_agents
-        ],
+        "labels": [registry.get(code, {}).get("label", code) for code in planned_agents],
         "maxRounds": max_rounds,
+        "marketFiltered": allowed_agents is not None,
     }
     messages.append(
         {
@@ -86,7 +131,7 @@ async def run_collaboration(
         round_no += 1
         if round_no >= max_rounds:
             break
-        spec = SPECIALIST_REGISTRY.get(code)
+        spec = registry.get(code)
         if not spec:
             continue
         tools = list(spec["tools"])

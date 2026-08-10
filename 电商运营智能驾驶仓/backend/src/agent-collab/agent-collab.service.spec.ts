@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { ForbiddenException } from '@nestjs/common';
 import { Repository } from 'typeorm';
+import { AgentMarketService } from '../agent-market/agent-market.service';
 import { AgentWorkerClient } from '../common/agent/agent-worker.client';
 import { SettingsService } from '../settings/settings.service';
 import { AuditLog } from '../task/entities/audit-log.entity';
@@ -30,6 +31,10 @@ describe('AgentCollabService', () => {
   const agentWorkerClient = {
     invoke: jest.fn<(...args: unknown[]) => Promise<unknown>>(),
   };
+  const agentMarketService = {
+    listEnabledForCollab: jest.fn<() => Promise<{ list: Array<{ agentCode: string; name: string; tools: string[]; keywords: string[] }> }>>(),
+    recordUsage: jest.fn<(...args: unknown[]) => Promise<void>>(),
+  };
 
   let service: AgentCollabService;
 
@@ -41,11 +46,23 @@ describe('AgentCollabService', () => {
       auditLogRepository as unknown as Repository<AuditLog>,
       settingsService as unknown as SettingsService,
       agentWorkerClient as unknown as AgentWorkerClient,
+      agentMarketService as unknown as AgentMarketService,
     );
     settingsService.getAgentCollabPolicy.mockResolvedValue({
       enabled: true,
       maxRounds: 4,
     });
+    agentMarketService.listEnabledForCollab.mockResolvedValue({
+      list: [
+        {
+          agentCode: 'sales_analyst',
+          name: '销售分析 Agent',
+          tools: ['get_sales'],
+          keywords: ['销售'],
+        },
+      ],
+    });
+    agentMarketService.recordUsage.mockResolvedValue(undefined);
     messageRepository.find.mockResolvedValue([]);
   });
 

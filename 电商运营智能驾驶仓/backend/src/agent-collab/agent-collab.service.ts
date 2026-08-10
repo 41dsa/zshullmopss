@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { AgentMarketService } from '../agent-market/agent-market.service';
 import { RequestUser } from '../auth/jwt.strategy';
 import { AgentWorkerClient } from '../common/agent/agent-worker.client';
 import { SettingsService } from '../settings/settings.service';
@@ -72,6 +73,7 @@ export class AgentCollabService {
     private readonly auditLogRepository: Repository<AuditLog>,
     private readonly settingsService: SettingsService,
     private readonly agentWorkerClient: AgentWorkerClient,
+    private readonly agentMarketService: AgentMarketService,
   ) {}
 
   async getPolicy(): Promise<AgentCollabPolicyView> {
@@ -115,6 +117,13 @@ export class AgentCollabService {
       );
     }
 
+    const enabledCatalog = await this.agentMarketService.listEnabledForCollab();
+    if (enabledCatalog.list.length === 0) {
+      throw new ForbiddenException(
+        '当前无可用专家 Agent（均已下架或超日配额）；请在 Agent 市场上架',
+      );
+    }
+
     const question = body.question.trim();
     let run = await this.runRepository.save(
       this.runRepository.create({
@@ -138,6 +147,7 @@ export class AgentCollabService {
           question,
           productId: body.productId ?? null,
           maxRounds: policy.maxRounds,
+          allowedAgents: enabledCatalog.list,
         },
       })) as CollaborateWorkerResult;
 
@@ -161,6 +171,11 @@ export class AgentCollabService {
           }),
         );
       }
+
+      const usedAgents = workerMessages
+        .filter((item) => item.role === 'agent' && item.agentCode)
+        .map((item) => String(item.agentCode));
+      await this.agentMarketService.recordUsage(usedAgents);
 
       run.status = 'completed';
       run.planJson = workerResult.plan ?? null;

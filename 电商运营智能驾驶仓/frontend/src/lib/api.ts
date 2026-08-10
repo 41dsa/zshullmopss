@@ -2698,6 +2698,101 @@ export async function createAgentCollabRun(body: {
   })
 }
 
+export interface AgentCatalogItem {
+  id: number
+  agentCode: string
+  name: string
+  description: string | null
+  tools: string[]
+  keywords: string[]
+  enabled: boolean
+  quotaDaily: number
+  sortOrder: number
+  todayUsage: number
+  remainingQuota: number | null
+  updatedAt: string
+}
+
+export async function fetchAgentMarketCatalog(): Promise<{ list: AgentCatalogItem[] }> {
+  if (USE_MOCK) {
+    await delay(120)
+    return {
+      list: [
+        {
+          id: 1,
+          agentCode: 'sales_analyst',
+          name: '销售分析 Agent',
+          description: '分析销售、订单与流量波动',
+          tools: ['get_sales', 'get_orders', 'get_traffic'],
+          keywords: ['销售', 'gmv'],
+          enabled: true,
+          quotaDaily: 200,
+          sortOrder: 10,
+          todayUsage: 0,
+          remainingQuota: 200,
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          id: 2,
+          agentCode: 'product_analyst',
+          name: '商品分析 Agent',
+          description: '诊断商品表现与优化方向',
+          tools: ['get_product', 'get_sales', 'get_traffic'],
+          keywords: ['商品', 'sku'],
+          enabled: true,
+          quotaDaily: 200,
+          sortOrder: 20,
+          todayUsage: 0,
+          remainingQuota: 200,
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          id: 3,
+          agentCode: 'content_advisor',
+          name: '内容建议 Agent',
+          description: '标题/卖点等内容建议（不发布到平台）',
+          tools: ['get_product'],
+          keywords: ['标题', '文案'],
+          enabled: true,
+          quotaDaily: 200,
+          sortOrder: 30,
+          todayUsage: 0,
+          remainingQuota: 200,
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+    }
+  }
+  return request('/api/v1/agent-market/agents')
+}
+
+export async function updateAgentMarketCatalog(
+  agentCode: string,
+  body: { enabled?: boolean; quotaDaily?: number; sortOrder?: number },
+): Promise<AgentCatalogItem> {
+  if (USE_MOCK) {
+    await delay(150)
+    return {
+      id: 1,
+      agentCode,
+      name: agentCode,
+      description: null,
+      tools: [],
+      keywords: [],
+      enabled: body.enabled ?? true,
+      quotaDaily: body.quotaDaily ?? 200,
+      sortOrder: body.sortOrder ?? 100,
+      todayUsage: 0,
+      remainingQuota: body.quotaDaily ?? 200,
+      updatedAt: new Date().toISOString(),
+    }
+  }
+  return request(`/api/v1/agent-market/agents/${encodeURIComponent(agentCode)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  })
+}
+
 async function request<T>(path: string, options: RequestInit & { auth?: boolean } = {}): Promise<T> {
   const headers = new Headers(options.headers || {})
   headers.set('Content-Type', 'application/json')

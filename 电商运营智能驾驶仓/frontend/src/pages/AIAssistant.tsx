@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
+import { useAuth } from '@/auth/AuthContext'
 import AssistantStructuredCard from '@/components/AssistantStructuredCard'
 import {
   createAgentCollabRun,
@@ -70,6 +71,8 @@ function toUiMessage(row: AiMessageView): UiMessage {
 
 export default function AIAssistant() {
   const navigate = useNavigate()
+  const { hasRole } = useAuth()
+  const isAdmin = hasRole('admin')
   const [messages, setMessages] = useState<UiMessage[]>([
     {
       id: 'welcome',
@@ -398,6 +401,14 @@ export default function AIAssistant() {
           >
             {collabLoading ? '协作中…' : '多 Agent 协作'}
           </button>
+          {isAdmin ? (
+            <Link
+              to="/settings?tab=agents"
+              className="text-[12px] px-3 py-1.5 rounded-md border border-[#e5e7eb] bg-white text-[#374151] hover:bg-[#f9fafb]"
+            >
+              Agent 市场
+            </Link>
+          ) : null}
         </div>
         {error ? <div className="text-[11px] text-[#dc2626] mt-2">{error}</div> : null}
         {collabRun && collabRun.messages.length > 0 ? (
