@@ -1604,6 +1604,12 @@ export interface ContentItemView {
   diagnosisReportId: number | null
   createdBy: number | null
   createdAt: string
+  versionNo: number
+  adoptionStatus: string
+  templateCode: string | null
+  toneCode: string | null
+  adoptedAt: string | null
+  adoptedBy: number | null
 }
 
 export interface ContentListItemView extends ContentItemView {
@@ -1611,6 +1617,15 @@ export interface ContentListItemView extends ContentItemView {
   categoryName: string | null
   pieceCount: number
   previewText: string
+}
+
+const EMPTY_CONTENT_META = {
+  versionNo: 1,
+  adoptionStatus: 'pending',
+  templateCode: null as string | null,
+  toneCode: null as string | null,
+  adoptedAt: null as string | null,
+  adoptedBy: null as number | null,
 }
 
 export interface GenerateContentResult {
@@ -1650,6 +1665,10 @@ export function formatContentPreview(contentText: string, contentType: string): 
     const labels = ['0–3秒', '3–10秒', '10–15秒']
     return texts.map((text, index) => `【${labels[index] ?? `分镜${index + 1}`}】${text}`).join('\n')
   }
+  if (contentType === 'description') {
+    const labels = ['开篇导购', '卖点详述', '信任收口']
+    return texts.map((text, index) => `【${labels[index] ?? `段落${index + 1}`}】${text}`).join('\n')
+  }
   if (texts.length === 1) return texts[0] ?? ''
   return texts.map((text, index) => `${index + 1}. ${text}`).join('\n')
 }
@@ -1680,6 +1699,7 @@ export async function fetchContents(params?: {
         diagnosisReportId: null,
         createdBy: 1,
         createdAt: now,
+        ...EMPTY_CONTENT_META,
         productName: '演示商品 A',
         categoryName: '日用',
         pieceCount: 3,
@@ -1698,6 +1718,7 @@ export async function fetchContents(params?: {
         diagnosisReportId: 9,
         createdBy: 1,
         createdAt: now,
+        ...EMPTY_CONTENT_META,
         productName: '演示商品 B',
         categoryName: '服装',
         pieceCount: 5,
@@ -1716,6 +1737,7 @@ export async function fetchContents(params?: {
         diagnosisReportId: null,
         createdBy: 1,
         createdAt: now,
+        ...EMPTY_CONTENT_META,
         productName: '演示商品 A',
         categoryName: '日用',
         pieceCount: 3,
@@ -1755,6 +1777,8 @@ export async function generateContent(body: {
   productId: number
   contentType: ContentTypeCode
   diagnosisReportId?: number
+  toneCode?: string
+  templateCode?: string
 }): Promise<GenerateContentResult> {
   if (USE_MOCK) {
     await delay(400)
@@ -1768,6 +1792,12 @@ export async function generateContent(body: {
       ]
     } else if (body.contentType === 'selling_point') {
       candidates = Array.from({ length: 5 }, (_, index) => `模拟卖点 ${index + 1} · 商品#${body.productId}`)
+    } else if (body.contentType === 'description') {
+      candidates = [
+        `开篇导购 · 商品#${body.productId}`,
+        `卖点详述 · 商品#${body.productId}`,
+        `信任收口 · 商品#${body.productId}`,
+      ]
     } else {
       candidates = Array.from({ length: 3 }, (_, index) => `模拟标题候选 ${index + 1} · 商品#${body.productId}`)
     }
@@ -1784,6 +1814,9 @@ export async function generateContent(body: {
           diagnosisReportId: body.diagnosisReportId ?? null,
           createdBy: 1,
           createdAt: now,
+          ...EMPTY_CONTENT_META,
+          toneCode: body.toneCode ?? null,
+          templateCode: body.templateCode ?? null,
         },
       ],
       candidates,
@@ -1793,6 +1826,75 @@ export async function generateContent(body: {
   return request<GenerateContentResult>('/api/v1/contents/generate', {
     method: 'POST',
     body: JSON.stringify(body),
+  })
+}
+
+export interface ContentOptionsView {
+  tones: Array<{ code: string; label: string }>
+  templates: Array<{ code: string; label: string }>
+}
+
+export async function fetchContentOptions(): Promise<ContentOptionsView> {
+  if (USE_MOCK) {
+    await delay(80)
+    return {
+      tones: [
+        { code: 'professional', label: '专业稳重' },
+        { code: 'lively', label: '活泼种草' },
+        { code: 'concise', label: '简洁转化' },
+      ],
+      templates: [
+        { code: 'detail_standard', label: '标准详情' },
+        { code: 'detail_promo', label: '促销卖点型' },
+        { code: 'detail_story', label: '场景故事型' },
+      ],
+    }
+  }
+  return request<ContentOptionsView>('/api/v1/contents/options')
+}
+
+export interface ContentAdoptionStatsView {
+  generated: number
+  adopted: number
+  rejected: number
+  pending: number
+  adoptionRate: number
+}
+
+export async function fetchContentAdoptionStats(params?: {
+  contentType?: ContentTypeCode
+  productId?: number
+}): Promise<ContentAdoptionStatsView> {
+  if (USE_MOCK) {
+    await delay(100)
+    return { generated: 10, adopted: 4, rejected: 2, pending: 4, adoptionRate: 40 }
+  }
+  const search = new URLSearchParams()
+  if (params?.contentType) search.set('contentType', params.contentType)
+  if (params?.productId != null) search.set('productId', String(params.productId))
+  const qs = search.toString()
+  return request<ContentAdoptionStatsView>(
+    `/api/v1/contents/stats/adoption${qs ? `?${qs}` : ''}`,
+  )
+}
+
+export async function updateContentAdoption(
+  id: number,
+  status: 'adopted' | 'rejected' | 'pending',
+): Promise<ContentListItemView> {
+  if (USE_MOCK) {
+    await delay(150)
+    const listed = await fetchContents({ page: 1, pageSize: 100 })
+    const found = listed.list.find((item) => item.id === id)
+    if (!found) throw new Error('内容不存在')
+    found.adoptionStatus = status
+    found.adoptedAt = status === 'adopted' ? new Date().toISOString() : null
+    found.adoptedBy = status === 'adopted' ? 1 : null
+    return found
+  }
+  return request<ContentListItemView>(`/api/v1/contents/${id}/adoption`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
   })
 }
 

@@ -44,6 +44,12 @@ export function formatBatchPreview(contentText: string, contentType: string): st
       .map((text, index) => `【${labels[index] ?? `分镜${index + 1}`}】${text}`)
       .join('\n');
   }
+  if (contentType === 'description') {
+    const labels = ['开篇导购', '卖点详述', '信任收口'];
+    return texts
+      .map((text, index) => `【${labels[index] ?? `段落${index + 1}`}】${text}`)
+      .join('\n');
+  }
   if (texts.length === 1) return texts[0] ?? '';
   return texts.map((text, index) => `${index + 1}. ${text}`).join('\n');
 }

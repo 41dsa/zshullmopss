@@ -20,6 +20,7 @@ describe('ContentService', () => {
     save: jest.fn<(...args: unknown[]) => Promise<ContentItem[]>>(),
     findAndCount: jest.fn<(...args: unknown[]) => Promise<[ContentItem[], number]>>(),
     findOne: jest.fn<(...args: unknown[]) => Promise<ContentItem | null>>(),
+    createQueryBuilder: jest.fn(),
   };
   const productRepository = {
     findOne: jest.fn<(...args: unknown[]) => Promise<Product | null>>(),
@@ -44,6 +45,15 @@ describe('ContentService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    const versionQb = {
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getRawOne: jest.fn<() => Promise<{ maxVersion: string }>>().mockResolvedValue({
+        maxVersion: '0',
+      }),
+    };
+    contentRepository.createQueryBuilder.mockReturnValue(versionQb);
     service = new ContentService(
       contentRepository as unknown as Repository<ContentItem>,
       productRepository as unknown as Repository<Product>,
@@ -57,6 +67,8 @@ describe('ContentService', () => {
       return list.map((row, index) => ({
         ...row,
         id: String(100 + index),
+        versionNo: row.versionNo ?? 1,
+        adoptionStatus: row.adoptionStatus ?? 'pending',
         createdAt: new Date('2026-08-10T04:00:00.000Z'),
       }));
     });
@@ -182,9 +194,44 @@ describe('ContentService', () => {
 
   it('rejects unsupported contentType', async () => {
     await expect(
-      service.generate(1, { productId: 1, contentType: 'description' }),
+      service.generate(1, { productId: 1, contentType: 'banner' }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(agentWorkerClient.invoke).not.toHaveBeenCalled();
+  });
+
+  it('generates description sections with tone and template', async () => {
+    productRepository.findOne.mockResolvedValue({
+      id: '7',
+      productName: '测试杯',
+    } as Product);
+    agentWorkerClient.invoke.mockResolvedValue({
+      status: 'ok',
+      contentType: 'description',
+      descriptions: ['段1', '段2', '段3'],
+      llm: { mode: 'mock' },
+    });
+
+    const result = await service.generate(3, {
+      productId: 7,
+      contentType: 'description',
+      toneCode: 'professional',
+      templateCode: 'detail_standard',
+    });
+
+    expect(result.candidates).toEqual(['段1', '段2', '段3']);
+    expect(result.items[0]?.versionNo).toBe(1);
+    expect(result.items[0]?.toneCode).toBe('professional');
+    expect(result.items[0]?.templateCode).toBe('detail_standard');
+    expect(agentWorkerClient.invoke).toHaveBeenCalledWith(
+      'content',
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          contentType: 'description',
+          toneCode: 'professional',
+          templateCode: 'detail_standard',
+        }),
+      }),
+    );
   });
 
   it('throws when product missing', async () => {

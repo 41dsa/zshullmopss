@@ -4,8 +4,8 @@ import { IsIn, IsInt, IsOptional, Max, Min } from 'class-validator';
 /** 内容列表筛选：类型 / 商品 / 分页 */
 export class ListContentsQueryDto {
   @IsOptional()
-  @IsIn(['title', 'selling_point', 'video_script'])
-  contentType?: 'title' | 'selling_point' | 'video_script';
+  @IsIn(['title', 'selling_point', 'video_script', 'description'])
+  contentType?: 'title' | 'selling_point' | 'video_script' | 'description';
 
   @IsOptional()
   @Type(() => Number)

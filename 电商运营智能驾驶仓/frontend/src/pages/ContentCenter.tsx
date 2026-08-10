@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
+  fetchContentAdoptionStats,
+  fetchContentOptions,
   fetchContents,
   fetchProducts,
   formatContentPreview,
   generateContent,
   parseContentBatchTexts,
+  updateContentAdoption,
+  type ContentAdoptionStatsView,
   type ContentItemView,
   type ContentListItemView,
   type ContentTypeCode,
@@ -13,7 +17,7 @@ import {
 } from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
 
-type ContentTab = Extract<ContentTypeCode, 'title' | 'selling_point' | 'video_script'>
+type ContentTab = ContentTypeCode
 type CenterView = 'generate' | 'list'
 
 /** 与 Nest VIDEO_SCRIPT_SEGMENTS 对齐：按 variantNo 展示时间轴 */
@@ -23,10 +27,23 @@ const VIDEO_SEGMENT_META = [
   { timeRange: '10–15秒', label: '转化收口' },
 ] as const
 
+const DESCRIPTION_SECTION_META = [
+  { label: '开篇导购' },
+  { label: '卖点详述' },
+  { label: '信任收口' },
+] as const
+
 const TYPE_LABEL: Record<ContentTab, string> = {
   title: '标题',
   selling_point: '卖点',
   video_script: '短视频脚本',
+  description: '详情文案',
+}
+
+const ADOPTION_LABEL: Record<string, string> = {
+  pending: '待定',
+  adopted: '已采用',
+  rejected: '已弃用',
 }
 
 const TABS: Array<{ id: ContentTab; label: string; hint: string; action: string }> = [
@@ -48,10 +65,23 @@ const TABS: Array<{ id: ContentTab; label: string; hint: string; action: string 
     hint: '生成 15 秒分镜（0–3 / 3–10 / 10–15），按时间轴展示，支持单段或整份复制。',
     action: '生成脚本',
   },
+  {
+    id: 'description',
+    label: '详情文案',
+    hint: '生成 3 段详情文案（导购 / 卖点 / 信任），可选语气与模板；不会自动发布。',
+    action: '生成详情',
+  },
 ]
 
 function parseContentTab(raw: string | null): ContentTab | null {
-  if (raw === 'title' || raw === 'selling_point' || raw === 'video_script') return raw
+  if (
+    raw === 'title' ||
+    raw === 'selling_point' ||
+    raw === 'video_script' ||
+    raw === 'description'
+  ) {
+    return raw
+  }
   return null
 }
 
@@ -113,6 +143,13 @@ export default function ContentCenter() {
   const [listTotal, setListTotal] = useState(0)
   const [listPage, setListPage] = useState(1)
   const [loadingList, setLoadingList] = useState(false)
+  const [toneCode, setToneCode] = useState('')
+  const [templateCode, setTemplateCode] = useState('')
+  const [tones, setTones] = useState<Array<{ code: string; label: string }>>([])
+  const [templates, setTemplates] = useState<Array<{ code: string; label: string }>>([])
+  const [adoptionStats, setAdoptionStats] = useState<ContentAdoptionStatsView | null>(null)
+  const [compareIds, setCompareIds] = useState<number[]>([])
+  const [showCompare, setShowCompare] = useState(false)
 
   const tabMeta = TABS.find((t) => t.id === activeTab) ?? TABS[0]
   const items = itemsByType[activeTab] ?? []
@@ -154,15 +191,23 @@ export default function ContentCenter() {
     setLoadingList(true)
     setError('')
     try {
-      const result = await fetchContents({
-        contentType: listType || undefined,
-        productId: listProductId ?? undefined,
-        page,
-        pageSize,
-      })
+      const [result, stats] = await Promise.all([
+        fetchContents({
+          contentType: listType || undefined,
+          productId: listProductId ?? undefined,
+          page,
+          pageSize,
+        }),
+        fetchContentAdoptionStats({
+          contentType: listType || undefined,
+          productId: listProductId ?? undefined,
+        }),
+      ])
       setListItems(result.list)
       setListTotal(result.total)
       setListPage(page)
+      setAdoptionStats(stats)
+      setCompareIds([])
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载内容列表失败')
     } finally {
@@ -173,6 +218,18 @@ export default function ContentCenter() {
   useEffect(() => {
     void loadProducts()
   }, [loadProducts])
+
+  useEffect(() => {
+    void fetchContentOptions()
+      .then((options) => {
+        setTones(options.tones)
+        setTemplates(options.templates)
+      })
+      .catch(() => {
+        setTones([])
+        setTemplates([])
+      })
+  }, [])
 
   useEffect(() => {
     if (view === 'list') {
@@ -217,6 +274,8 @@ export default function ContentCenter() {
         productId,
         contentType: activeTab,
         ...(diagnosisReportId > 0 ? { diagnosisReportId } : {}),
+        ...(toneCode ? { toneCode } : {}),
+        ...(templateCode ? { templateCode } : {}),
       })
       const batch = result.items[0]
       if (!batch) throw new Error('未返回生成结果')
@@ -255,14 +314,53 @@ export default function ContentCenter() {
       return
     }
     const joined = items.map((item, index) => `${index + 1}. ${item.contentText}`).join('\n')
-    await copyText(joined, activeTab === 'selling_point' ? '全部卖点' : '全部标题')
+    await copyText(
+      joined,
+      activeTab === 'selling_point'
+        ? '全部卖点'
+        : activeTab === 'description'
+          ? '全部详情'
+          : '全部标题',
+    )
   }
 
   const itemBadge = (item: ContentItemView) => {
     if (activeTab === 'title') return `候选 ${item.variantNo}`
     if (activeTab === 'selling_point') return `卖点 ${item.variantNo}`
+    if (activeTab === 'description') {
+      return DESCRIPTION_SECTION_META[item.variantNo - 1]?.label ?? `段落 ${item.variantNo}`
+    }
     const meta = segmentMeta(item.variantNo)
     return `${meta.timeRange} · ${meta.label}`
+  }
+
+  const setAdoption = async (id: number, status: 'adopted' | 'rejected' | 'pending') => {
+    setActionErrorSafe()
+    try {
+      const updated = await updateContentAdoption(id, status)
+      setListItems((prev) => prev.map((item) => (item.id === id ? updated : item)))
+      setAdoptionStats(
+        await fetchContentAdoptionStats({
+          contentType: listType || undefined,
+          productId: listProductId ?? undefined,
+        }),
+      )
+      setCopyHint(status === 'adopted' ? '已标记采用' : status === 'rejected' ? '已标记弃用' : '已重置待定')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '更新采用状态失败')
+    }
+  }
+
+  function setActionErrorSafe() {
+    setError('')
+  }
+
+  const toggleCompare = (id: number) => {
+    setCompareIds((prev) => {
+      if (prev.includes(id)) return prev.filter((item) => item !== id)
+      if (prev.length >= 2) return [prev[1]!, id]
+      return [...prev, id]
+    })
   }
 
   const goGenerateForProduct = (row: ContentListItemView) => {
@@ -373,6 +471,36 @@ export default function ContentCenter() {
                   ))}
                 </select>
               </div>
+              <div className="min-w-[120px]">
+                <label className="text-[11px] font-medium text-[#6b7280] block mb-1">语气</label>
+                <select
+                  value={toneCode}
+                  onChange={(e) => setToneCode(e.target.value)}
+                  className="w-full text-[12px] px-3 py-2 border border-[#e5e7eb] rounded-md bg-[#f8f9fa] focus:outline-none focus:border-[#2563eb]"
+                >
+                  <option value="">默认</option>
+                  {tones.map((item) => (
+                    <option key={item.code} value={item.code}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="min-w-[140px]">
+                <label className="text-[11px] font-medium text-[#6b7280] block mb-1">模板</label>
+                <select
+                  value={templateCode}
+                  onChange={(e) => setTemplateCode(e.target.value)}
+                  className="w-full text-[12px] px-3 py-2 border border-[#e5e7eb] rounded-md bg-[#f8f9fa] focus:outline-none focus:border-[#2563eb]"
+                >
+                  <option value="">默认</option>
+                  {templates.map((item) => (
+                    <option key={item.code} value={item.code}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <button
                 type="button"
                 disabled={generating || productId == null}
@@ -381,7 +509,10 @@ export default function ContentCenter() {
               >
                 {generating ? '生成中…' : tabMeta.action}
               </button>
-              {(activeTab === 'selling_point' || activeTab === 'video_script') && items.length > 0 ? (
+              {(activeTab === 'selling_point' ||
+                activeTab === 'video_script' ||
+                activeTab === 'description') &&
+              items.length > 0 ? (
                 <button
                   type="button"
                   onClick={() => void copyAll()}
@@ -493,9 +624,15 @@ export default function ContentCenter() {
             <div>
               <h2 className="text-[15px] font-semibold text-[#0f1117]">历史内容</h2>
               <p className="text-[12px] text-[#6b7280] mt-0.5">
-                按类型与商品筛选已生成内容；可跳回生成页继续针对该商品创作。
+                支持采用/弃用、勾选两条对比版本；不会自动发布到平台。
               </p>
             </div>
+            {adoptionStats ? (
+              <div className="text-[11px] text-[#374151] bg-[#f8f9fa] border border-[#e5e7eb] rounded-md px-2.5 py-1.5 inline-block">
+                采用率 {adoptionStats.adoptionRate}% · 生成 {adoptionStats.generated} · 采用{' '}
+                {adoptionStats.adopted} · 弃用 {adoptionStats.rejected}
+              </div>
+            ) : null}
             <div className="flex flex-wrap gap-2 items-end">
               <div className="min-w-[140px]">
                 <label className="text-[11px] font-medium text-[#6b7280] block mb-1">内容类型</label>
@@ -508,6 +645,7 @@ export default function ContentCenter() {
                   <option value="title">标题</option>
                   <option value="selling_point">卖点</option>
                   <option value="video_script">短视频脚本</option>
+                  <option value="description">详情文案</option>
                 </select>
               </div>
               <div className="flex-[2] min-w-[220px]">
@@ -534,6 +672,14 @@ export default function ContentCenter() {
               >
                 {loadingList ? '加载中…' : '筛选'}
               </button>
+              <button
+                type="button"
+                disabled={compareIds.length !== 2}
+                onClick={() => setShowCompare(true)}
+                className="text-[12px] px-3 py-2 rounded-md border border-[#e5e7eb] text-[#374151] hover:bg-[#f9fafb] disabled:opacity-50"
+              >
+                对比所选（{compareIds.length}/2）
+              </button>
             </div>
             {error ? <div className="text-[12px] text-[#dc2626]">{error}</div> : null}
             {copyHint ? <div className="text-[12px] text-[#059669]">{copyHint}</div> : null}
@@ -552,8 +698,30 @@ export default function ContentCenter() {
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0 space-y-1.5">
                         <div className="flex items-center gap-2 flex-wrap">
+                          <label className="inline-flex items-center gap-1 text-[10px] text-[#6b7280]">
+                            <input
+                              type="checkbox"
+                              checked={compareIds.includes(row.id)}
+                              onChange={() => toggleCompare(row.id)}
+                            />
+                            对比
+                          </label>
                           <span className="text-[11px] font-semibold text-[#2563eb] bg-[#eff6ff] px-2 py-0.5 rounded">
                             {TYPE_LABEL[row.contentType as ContentTab] ?? row.contentType}
+                          </span>
+                          <span className="text-[11px] text-[#6b7280] bg-[#f4f5f7] px-2 py-0.5 rounded">
+                            v{row.versionNo ?? 1}
+                          </span>
+                          <span
+                            className={`text-[11px] px-2 py-0.5 rounded ${
+                              row.adoptionStatus === 'adopted'
+                                ? 'text-[#059669] bg-[#ecfdf5]'
+                                : row.adoptionStatus === 'rejected'
+                                  ? 'text-[#b45309] bg-[#fffbeb]'
+                                  : 'text-[#6b7280] bg-[#f4f5f7]'
+                            }`}
+                          >
+                            {ADOPTION_LABEL[row.adoptionStatus] ?? row.adoptionStatus}
                           </span>
                           <span className="text-[12px] font-medium text-[#0f1117]">
                             {row.productName || `商品 #${row.productId}`}
@@ -571,6 +739,8 @@ export default function ContentCenter() {
                         </p>
                         <div className="text-[10px] text-[#9ca3af]">
                           id {row.id} · {formatDateTime(row.createdAt)} · 来源 {row.source}
+                          {row.toneCode ? ` · 语气 ${row.toneCode}` : ''}
+                          {row.templateCode ? ` · 模板 ${row.templateCode}` : ''}
                           {row.diagnosisReportId != null
                             ? ` · 诊断 ${row.diagnosisReportId}`
                             : ''}
@@ -589,6 +759,20 @@ export default function ContentCenter() {
                           className="text-[11px] px-3 py-1.5 rounded-md border border-[#e5e7eb] text-[#374151] hover:bg-[#f8f9fa]"
                         >
                           复制
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void setAdoption(row.id, 'adopted')}
+                          className="text-[11px] px-3 py-1.5 rounded-md border border-[#a7f3d0] text-[#059669] hover:bg-[#ecfdf5]"
+                        >
+                          采用
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void setAdoption(row.id, 'rejected')}
+                          className="text-[11px] px-3 py-1.5 rounded-md border border-[#fde68a] text-[#b45309] hover:bg-[#fffbeb]"
+                        >
+                          弃用
                         </button>
                         <button
                           type="button"
@@ -629,6 +813,43 @@ export default function ContentCenter() {
           </div>
         </>
       )}
+
+      {showCompare && compareIds.length === 2 ? (
+        <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center p-4">
+          <div className="w-full max-w-4xl bg-white rounded-xl border border-[#e5e7eb] p-5 shadow-xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-[14px] font-semibold text-[#0f1117]">版本对比</h3>
+              <button
+                type="button"
+                onClick={() => setShowCompare(false)}
+                className="text-[12px] text-[#6b7280]"
+              >
+                关闭
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              {compareIds.map((id) => {
+                const row = listItems.find((item) => item.id === id)
+                if (!row) return null
+                return (
+                  <div key={id} className="border border-[#e5e7eb] rounded-lg p-3 space-y-2">
+                    <div className="text-[12px] font-medium text-[#0f1117]">
+                      v{row.versionNo ?? 1} · {ADOPTION_LABEL[row.adoptionStatus] ?? row.adoptionStatus}
+                    </div>
+                    <div className="text-[10px] text-[#9ca3af]">
+                      id {row.id} · {formatDateTime(row.createdAt)}
+                    </div>
+                    <pre className="text-[12px] text-[#374151] whitespace-pre-wrap font-sans leading-relaxed max-h-[360px] overflow-auto">
+                      {row.previewText ||
+                        formatContentPreview(row.contentText, row.contentType)}
+                    </pre>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }

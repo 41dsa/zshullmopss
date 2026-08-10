@@ -222,9 +222,17 @@ CREATE TABLE IF NOT EXISTS content_item (
   source               varchar(32) NOT NULL,
   diagnosis_report_id  bigint REFERENCES diagnosis_report (id),
   created_by           bigint REFERENCES sys_user (id),
-  created_at           timestamptz NOT NULL DEFAULT now()
+  created_at           timestamptz NOT NULL DEFAULT now(),
+  version_no           int         NOT NULL DEFAULT 1,
+  adoption_status      varchar(16) NOT NULL DEFAULT 'pending',
+  template_code        varchar(64),
+  tone_code            varchar(32),
+  adopted_at           timestamptz,
+  adopted_by           bigint REFERENCES sys_user (id)
 );
 CREATE INDEX IF NOT EXISTS idx_content_product_type ON content_item (product_id, content_type, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_content_product_type_version ON content_item (product_id, content_type, version_no DESC);
+CREATE INDEX IF NOT EXISTS idx_content_adoption ON content_item (content_type, adoption_status, created_at DESC);
 
 -- ========== M5 助手（先建会话，任务可引用） ==========
 CREATE TABLE IF NOT EXISTS ai_session (

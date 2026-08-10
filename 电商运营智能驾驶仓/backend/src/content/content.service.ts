@@ -16,12 +16,20 @@ import {
   formatBatchPreview,
   parseBatchTexts,
 } from './content-batch.util';
+import {
+  CONTENT_TEMPLATE_OPTIONS,
+  CONTENT_TONE_OPTIONS,
+  isContentTemplateCode,
+  isContentToneCode,
+} from './content-options';
 import { ContentItem } from './entities/content-item.entity';
 
 /** 标题候选约定数量 */
 export const TITLE_CANDIDATE_COUNT = 3;
 /** 卖点列表约定数量（PRD 核心卖点列表） */
 export const SELLING_POINT_COUNT = 5;
+/** 详情文案段落数 */
+export const DESCRIPTION_SECTION_COUNT = 3;
 /** 15 秒短视频分镜时间轴（验收：三段齐全） */
 export const VIDEO_SCRIPT_SEGMENTS = [
   { timeRange: '0-3', label: '开场钩子' },
@@ -29,7 +37,11 @@ export const VIDEO_SCRIPT_SEGMENTS = [
   { timeRange: '10-15', label: '转化收口' },
 ] as const;
 
-export type SupportedContentType = 'title' | 'selling_point' | 'video_script';
+export type SupportedContentType =
+  | 'title'
+  | 'selling_point'
+  | 'video_script'
+  | 'description';
 
 export interface ContentItemView {
   id: number;
@@ -41,6 +53,12 @@ export interface ContentItemView {
   diagnosisReportId: number | null;
   createdBy: number | null;
   createdAt: string;
+  versionNo: number;
+  adoptionStatus: string;
+  templateCode: string | null;
+  toneCode: string | null;
+  adoptedAt: string | null;
+  adoptedBy: number | null;
 }
 
 /** 列表/详情：附带关联商品名；previewText 为可读摘要（一次生成多条合并） */
@@ -66,6 +84,14 @@ export interface ListContentsResult {
   total: number;
 }
 
+export interface ContentAdoptionStatsView {
+  generated: number;
+  adopted: number;
+  rejected: number;
+  pending: number;
+  adoptionRate: number;
+}
+
 interface AgentContentPayload {
   status?: string;
   message?: string;
@@ -73,6 +99,7 @@ interface AgentContentPayload {
   titles?: unknown;
   sellingPoints?: unknown;
   segments?: unknown;
+  descriptions?: unknown;
   llm?: { mode?: string };
 }
 
@@ -93,6 +120,16 @@ export class ContentService {
     private readonly auditLogRepository: Repository<AuditLog>,
     private readonly agentWorkerClient: AgentWorkerClient,
   ) {}
+
+  listOptions(): {
+    tones: Array<{ code: string; label: string }>;
+    templates: Array<{ code: string; label: string }>;
+  } {
+    return {
+      tones: CONTENT_TONE_OPTIONS.map((item) => ({ ...item })),
+      templates: CONTENT_TEMPLATE_OPTIONS.map((item) => ({ ...item })),
+    };
+  }
 
   /**
    * 内容列表：按类型 / 商品筛选，分页，附带关联商品名称。
@@ -144,6 +181,99 @@ export class ContentService {
     return toListItemView(row, productMap.get(row.productId));
   }
 
+  /**
+   * 采用率统计：可按商品/类型筛选。
+   */
+  async getAdoptionStats(params: {
+    contentType?: string;
+    productId?: number;
+  }): Promise<ContentAdoptionStatsView> {
+    const qb = this.contentRepository.createQueryBuilder('c');
+    if (params.contentType) {
+      qb.andWhere('c.content_type = :contentType', {
+        contentType: params.contentType,
+      });
+    }
+    if (params.productId != null) {
+      qb.andWhere('c.product_id = :productId', { productId: params.productId });
+    }
+    const rows = await qb
+      .select('c.adoption_status', 'status')
+      .addSelect('COUNT(*)', 'cnt')
+      .groupBy('c.adoption_status')
+      .getRawMany<{ status: string; cnt: string }>();
+
+    let generated = 0;
+    let adopted = 0;
+    let rejected = 0;
+    let pending = 0;
+    for (const row of rows) {
+      const count = Number(row.cnt) || 0;
+      generated += count;
+      if (row.status === 'adopted') adopted = count;
+      else if (row.status === 'rejected') rejected = count;
+      else pending += count;
+    }
+    const adoptionRate =
+      generated === 0 ? 0 : Math.round((adopted / generated) * 1000) / 10;
+    return { generated, adopted, rejected, pending, adoptionRate };
+  }
+
+  /**
+   * 标记采用 / 弃用 / 重置待定。
+   */
+  async updateAdoption(
+    userId: number,
+    contentId: number,
+    status: 'adopted' | 'rejected' | 'pending',
+  ): Promise<ContentListItemView> {
+    const row = await this.contentRepository.findOne({
+      where: { id: String(contentId) },
+    });
+    if (!row) {
+      throw new NotFoundException('内容不存在');
+    }
+
+    row.adoptionStatus = status;
+    if (status === 'adopted') {
+      row.adoptedAt = new Date();
+      row.adoptedBy = String(userId);
+    } else {
+      row.adoptedAt = null;
+      row.adoptedBy = null;
+    }
+    await this.contentRepository.save(row);
+
+    const action = `content.adoption.${status}`;
+    await this.operationLogRepository.save(
+      this.operationLogRepository.create({
+        productId: row.productId,
+        operatorId: String(userId),
+        actionType: action,
+        actionDetail: `contentId=${contentId};status=${status};version=${row.versionNo}`.slice(
+          0,
+          512,
+        ),
+        refId: row.id,
+      }),
+    );
+    await this.auditLogRepository.save(
+      this.auditLogRepository.create({
+        userId: String(userId),
+        action,
+        module: 'content',
+        traceId: null,
+        inputSummary: `contentId=${contentId};status=${status}`,
+        toolResultSummary: null,
+        outputSummary: `versionNo=${row.versionNo};productId=${row.productId}`,
+        success: true,
+      }),
+    );
+
+    const productMap = await this.loadProductMap([row.productId]);
+    return toListItemView(row, productMap.get(row.productId));
+  }
+
   private async loadProductMap(
     productIds: string[],
   ): Promise<Map<string, Product>> {
@@ -157,8 +287,22 @@ export class ContentService {
     return new Map(products.map((product) => [product.id, product]));
   }
 
+  private async nextVersionNo(
+    productId: string,
+    contentType: string,
+  ): Promise<number> {
+    const result = await this.contentRepository
+      .createQueryBuilder('c')
+      .select('MAX(c.version_no)', 'maxVersion')
+      .where('c.product_id = :productId', { productId })
+      .andWhere('c.content_type = :contentType', { contentType })
+      .getRawOne<{ maxVersion: string | null }>();
+    const current = Number(result?.maxVersion ?? 0);
+    return (Number.isFinite(current) ? current : 0) + 1;
+  }
+
   /**
-   * 生成内容并落库。支持 title / selling_point / video_script；不调用任何平台发布接口。
+   * 生成内容并落库。支持 title / selling_point / video_script / description；不发布平台。
    */
   async generate(
     userId: number,
@@ -166,17 +310,33 @@ export class ContentService {
       productId: number;
       contentType: string;
       diagnosisReportId?: number;
+      toneCode?: string;
+      templateCode?: string;
     },
   ): Promise<GenerateContentResult> {
     const contentType = body.contentType as SupportedContentType;
     if (
       contentType !== 'title' &&
       contentType !== 'selling_point' &&
-      contentType !== 'video_script'
+      contentType !== 'video_script' &&
+      contentType !== 'description'
     ) {
       throw new BadRequestException(
-        `暂不支持 contentType=${body.contentType}，当前支持 title / selling_point / video_script`,
+        `暂不支持 contentType=${body.contentType}，当前支持 title / selling_point / video_script / description`,
       );
+    }
+
+    const toneCode =
+      body.toneCode && isContentToneCode(body.toneCode) ? body.toneCode : null;
+    const templateCode =
+      body.templateCode && isContentTemplateCode(body.templateCode)
+        ? body.templateCode
+        : null;
+    if (body.toneCode && !toneCode) {
+      throw new BadRequestException(`无效语气 toneCode=${body.toneCode}`);
+    }
+    if (body.templateCode && !templateCode) {
+      throw new BadRequestException(`无效模板 templateCode=${body.templateCode}`);
     }
 
     const product = await this.productRepository.findOne({
@@ -208,7 +368,9 @@ export class ContentService {
         ? '标题'
         : contentType === 'selling_point'
           ? '卖点'
-          : '短视频脚本';
+          : contentType === 'description'
+            ? '详情文案'
+            : '短视频脚本';
 
     try {
       const raw = (await this.agentWorkerClient.invoke('content', {
@@ -219,6 +381,8 @@ export class ContentService {
           diagnosisReportId: diagnosisReportId
             ? Number(diagnosisReportId)
             : null,
+          toneCode,
+          templateCode,
         },
       })) as AgentContentPayload;
 
@@ -238,6 +402,12 @@ export class ContentService {
           SELLING_POINT_COUNT,
           label,
         );
+      } else if (contentType === 'description') {
+        texts = takeStringList(
+          normalizeStringList(raw.descriptions),
+          DESCRIPTION_SECTION_COUNT,
+          label,
+        );
       } else {
         texts = normalizeVideoScripts(raw.segments);
       }
@@ -254,13 +424,14 @@ export class ContentService {
         success: false,
         inputSummary: `productId=${body.productId};contentType=${contentType};diagnosisReportId=${
           body.diagnosisReportId ?? 'n/a'
-        }`,
+        };tone=${toneCode ?? 'n/a'};template=${templateCode ?? 'n/a'}`,
         outputSummary: `error=${errorMessage.slice(0, 400)}`,
         refId: null,
       });
       throw new BadRequestException(`${label}生成失败：${errorMessage}`);
     }
 
+    const versionNo = await this.nextVersionNo(product.id, contentType);
     const savedRows = await this.contentRepository.save([
       this.contentRepository.create({
         productId: product.id,
@@ -270,6 +441,12 @@ export class ContentService {
         source,
         diagnosisReportId,
         createdBy: String(userId),
+        versionNo,
+        adoptionStatus: 'pending',
+        templateCode,
+        toneCode,
+        adoptedAt: null,
+        adoptedBy: null,
       }),
     ]);
     const saved = savedRows[0];
@@ -285,8 +462,8 @@ export class ContentService {
       success: true,
       inputSummary: `productId=${body.productId};contentType=${contentType};diagnosisReportId=${
         body.diagnosisReportId ?? 'n/a'
-      }`,
-      outputSummary: `count=1;pieces=${texts.length};id=${item.id};source=${source};llm=${llmMode ?? 'n/a'}`,
+      };tone=${toneCode ?? 'n/a'};template=${templateCode ?? 'n/a'}`,
+      outputSummary: `count=1;pieces=${texts.length};id=${item.id};version=${versionNo};source=${source};llm=${llmMode ?? 'n/a'}`,
       refId: String(item.id),
     });
 
@@ -401,6 +578,12 @@ function toContentView(row: ContentItem): ContentItemView {
       row.diagnosisReportId == null ? null : Number(row.diagnosisReportId),
     createdBy: row.createdBy == null ? null : Number(row.createdBy),
     createdAt: (row.createdAt ?? new Date()).toISOString(),
+    versionNo: row.versionNo ?? 1,
+    adoptionStatus: row.adoptionStatus ?? 'pending',
+    templateCode: row.templateCode ?? null,
+    toneCode: row.toneCode ?? null,
+    adoptedAt: row.adoptedAt ? row.adoptedAt.toISOString() : null,
+    adoptedBy: row.adoptedBy == null ? null : Number(row.adoptedBy),
   };
 }
 
