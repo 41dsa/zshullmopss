@@ -1177,6 +1177,76 @@ export async function createAssistantSession(body: {
   })
 }
 
+export interface AssistantStructuredResult {
+  mainReasons: string[]
+  gmvImpact: string
+  attribution: string
+  suggestions: string[]
+  evidence: Array<Record<string, unknown>>
+  canCreateTask: boolean
+}
+
+export interface AiMessageView {
+  id: number
+  sessionId: number
+  role: string
+  content: string
+  structuredResult: AssistantStructuredResult | null
+  createdAt: string
+}
+
+export interface PostAssistantMessageResult {
+  messageId: number
+  role: 'assistant'
+  content: string
+  structuredResult: AssistantStructuredResult | null
+  traceId: string
+  canRetry: boolean
+}
+
+export async function fetchAssistantMessages(
+  sessionId: number,
+): Promise<{ list: AiMessageView[] }> {
+  if (USE_MOCK) {
+    await delay(150)
+    return { list: [] }
+  }
+  return request<{ list: AiMessageView[] }>(
+    `/api/v1/assistant/sessions/${sessionId}/messages`,
+  )
+}
+
+export async function postAssistantMessage(
+  sessionId: number,
+  content: string,
+): Promise<PostAssistantMessageResult> {
+  if (USE_MOCK) {
+    await delay(400)
+    return {
+      messageId: Math.floor(Math.random() * 10000) + 400,
+      role: 'assistant',
+      content: `（模拟）已分析：「${content}」`,
+      structuredResult: {
+        mainReasons: ['模拟原因：流量波动'],
+        gmvImpact: '近 7 日 GMV 模拟值',
+        attribution: '模拟归因说明',
+        suggestions: ['复盘主推商品', '检查同步任务'],
+        evidence: [{ metricName: 'gmvCent', value: '10000', comparePeriod: '7d' }],
+        canCreateTask: true,
+      },
+      traceId: 'tr_mock',
+      canRetry: false,
+    }
+  }
+  return request<PostAssistantMessageResult>(
+    `/api/v1/assistant/sessions/${sessionId}/messages`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    },
+  )
+}
+
 export interface OptimizationPlanView {
   id: number
   diagnosisReportId: number

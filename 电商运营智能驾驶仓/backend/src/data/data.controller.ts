@@ -17,18 +17,21 @@ export class DataController {
 
   @Get('sales')
   @Roles('operator', 'ops_lead', 'boss', 'admin')
+  @AllowInternal()
   listSales(@Query() query: DataRangeQueryDto) {
     return this.dataService.listSales(query.startDate, query.endDate, query.productId);
   }
 
   @Get('orders')
   @Roles('operator', 'ops_lead', 'boss', 'admin')
+  @AllowInternal()
   listOrders(@Query() query: DataRangeQueryDto) {
     return this.dataService.listOrders(query.startDate, query.endDate);
   }
 
   @Get('traffic')
   @Roles('operator', 'ops_lead', 'boss', 'admin')
+  @AllowInternal()
   listTraffic(@Query() query: DataRangeQueryDto) {
     return this.dataService.listTraffic(query.startDate, query.endDate, query.productId);
   }

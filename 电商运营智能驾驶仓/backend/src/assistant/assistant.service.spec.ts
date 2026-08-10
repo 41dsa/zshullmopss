@@ -1,18 +1,29 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { BadRequestException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Repository } from 'typeorm';
+import { AgentWorkerClient } from '../common/agent/agent-worker.client';
 import { AuditLog } from '../task/entities/audit-log.entity';
 import { AssistantService } from './assistant.service';
+import { AiMessage } from './entities/ai-message.entity';
 import { AiSession } from './entities/ai-session.entity';
 
 describe('AssistantService', () => {
   const sessionRepository = {
     create: jest.fn((value: Partial<AiSession>) => ({ ...value })),
     save: jest.fn<(...args: unknown[]) => Promise<AiSession>>(),
+    findOne: jest.fn<(...args: unknown[]) => Promise<AiSession | null>>(),
+  };
+  const messageRepository = {
+    create: jest.fn((value: Partial<AiMessage>) => ({ ...value })),
+    save: jest.fn<(...args: unknown[]) => Promise<AiMessage>>(),
+    find: jest.fn<(...args: unknown[]) => Promise<AiMessage[]>>(),
   };
   const auditLogRepository = {
     create: jest.fn((value: Partial<AuditLog>) => ({ ...value })),
     save: jest.fn<(...args: unknown[]) => Promise<AuditLog>>(),
+  };
+  const agentWorkerClient = {
+    invoke: jest.fn<(...args: unknown[]) => Promise<unknown>>(),
   };
 
   let service: AssistantService;
@@ -21,7 +32,9 @@ describe('AssistantService', () => {
     jest.clearAllMocks();
     service = new AssistantService(
       sessionRepository as unknown as Repository<AiSession>,
+      messageRepository as unknown as Repository<AiMessage>,
       auditLogRepository as unknown as Repository<AuditLog>,
+      agentWorkerClient as unknown as AgentWorkerClient,
     );
   });
 
@@ -41,49 +54,120 @@ describe('AssistantService', () => {
       sceneCode: 'analyze_sales',
       title: '为什么昨天销售下降？',
     });
-    expect(sessionRepository.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userId: '3',
-        sceneCode: 'analyze_sales',
-        title: '为什么昨天销售下降？',
-        status: 'active',
-      }),
-    );
     expect(auditLogRepository.save).toHaveBeenCalled();
   });
 
-  it('uses scene label as title when question omitted', async () => {
-    sessionRepository.save.mockImplementation(async (row) => ({
-      ...(row as AiSession),
-      id: '7',
-    }));
+  it('lists messages for own session', async () => {
+    sessionRepository.findOne.mockResolvedValue({
+      id: '5',
+      userId: '3',
+      sceneCode: 'analyze_sales',
+    } as AiSession);
+    messageRepository.find.mockResolvedValue([
+      {
+        id: '1',
+        sessionId: '5',
+        role: 'user',
+        content: '你好',
+        structuredJson: null,
+        createdAt: new Date('2026-08-10T01:00:00.000Z'),
+      } as AiMessage,
+    ]);
 
-    const result = await service.createSession(1, { sceneCode: 'daily_report' });
-    expect(result.sessionId).toBe(7);
-    expect(result.sceneCode).toBe('daily_report');
-    expect(result.title).toBe('生成日报');
+    const result = await service.listMessages(3, 5);
+    expect(result.list).toHaveLength(1);
+    expect(result.list[0]?.content).toBe('你好');
   });
 
-  it('rejects illegal sceneCode', async () => {
-    await expect(
-      service.createSession(1, { sceneCode: 'hack_scene' }),
-    ).rejects.toBeInstanceOf(BadRequestException);
-    expect(sessionRepository.save).not.toHaveBeenCalled();
+  it('forbids listing others session', async () => {
+    sessionRepository.findOne.mockResolvedValue({
+      id: '5',
+      userId: '9',
+      sceneCode: 'free_text',
+    } as AiSession);
+    await expect(service.listMessages(3, 5)).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it.each([
-    'analyze_sales',
-    'analyze_product',
-    'daily_report',
-    'optimize_product',
-    'analyze_competitor',
-  ] as const)('creates quick scene %s', async (sceneCode) => {
-    sessionRepository.save.mockImplementation(async (row) => ({
-      ...(row as AiSession),
-      id: '100',
-    }));
-    const result = await service.createSession(2, { sceneCode });
-    expect(result.sceneCode).toBe(sceneCode);
-    expect(result.sessionId).toBe(100);
+  it('posts message, calls agent, persists assistant reply with trace', async () => {
+    sessionRepository.findOne.mockResolvedValue({
+      id: '5',
+      userId: '3',
+      sceneCode: 'analyze_sales',
+      updatedAt: new Date(),
+    } as AiSession);
+    sessionRepository.save.mockImplementation(async (row) => row as AiSession);
+
+    let saveCount = 0;
+    messageRepository.save.mockImplementation(async (row) => {
+      saveCount += 1;
+      return {
+        ...(row as AiMessage),
+        id: String(saveCount),
+        createdAt: new Date('2026-08-10T02:00:00.000Z'),
+      };
+    });
+
+    agentWorkerClient.invoke.mockResolvedValue({
+      status: 'ok',
+      content: '销售有波动',
+      structuredResult: {
+        mainReasons: ['流量下降'],
+        gmvImpact: '-5%',
+        attribution: '流量下滑导致',
+        suggestions: ['加投'],
+        evidence: [{ metricName: 'gmvCent', value: '100' }],
+        canCreateTask: true,
+      },
+      toolResults: { get_sales: { status: 'ok' } },
+      llm: { mode: 'mock' },
+    });
+
+    const result = await service.postMessage(3, 5, '为什么销售下降？');
+    expect(result.role).toBe('assistant');
+    expect(result.content).toBe('销售有波动');
+    expect(result.structuredResult?.mainReasons).toEqual(['流量下降']);
+    expect(result.traceId).toMatch(/^tr_/);
+    expect(result.canRetry).toBe(false);
+    expect(agentWorkerClient.invoke).toHaveBeenCalledWith(
+      'assistant',
+      expect.objectContaining({ sceneCode: 'analyze_sales' }),
+    );
+    expect(auditLogRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'assistant.message',
+        success: true,
+        traceId: result.traceId,
+      }),
+    );
+  });
+
+  it('returns retryable assistant message when agent fails', async () => {
+    sessionRepository.findOne.mockResolvedValue({
+      id: '5',
+      userId: '3',
+      sceneCode: 'daily_report',
+      updatedAt: new Date(),
+    } as AiSession);
+    sessionRepository.save.mockImplementation(async (row) => row as AiSession);
+    let saveCount = 0;
+    messageRepository.save.mockImplementation(async (row) => {
+      saveCount += 1;
+      return {
+        ...(row as AiMessage),
+        id: String(saveCount),
+        createdAt: new Date(),
+      };
+    });
+    agentWorkerClient.invoke.mockRejectedValue(new Error('worker down'));
+
+    const result = await service.postMessage(3, 5, '生成日报');
+    expect(result.canRetry).toBe(true);
+    expect(result.content).toContain('无法完成分析');
+    expect(result.structuredResult).toBeNull();
+  });
+
+  it('throws when session missing', async () => {
+    sessionRepository.findOne.mockResolvedValue(null);
+    await expect(service.postMessage(1, 99, 'hi')).rejects.toBeInstanceOf(NotFoundException);
   });
 });

@@ -1,6 +1,7 @@
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
+from app.agents.assistant_chat import run_assistant_chat
 from app.agents.product_diagnose import diagnose_product
 from app.agents.product_optimize import optimize_from_diagnosis
 from app.config import get_settings
@@ -83,15 +84,27 @@ async def optimize(body: ScaffoldRequest) -> dict:
 
 @app.post("/v1/assistant", dependencies=[Depends(require_internal_token)])
 async def assistant(body: ScaffoldRequest, orchestrator: Orchestrator = Depends(get_orchestrator)) -> dict:
+    settings = get_settings()
     try:
-        orchestrator.assert_assistant_scene(body.scene_code)
+        return await run_assistant_chat(
+            settings,
+            LlmClient(settings),
+            orchestrator,
+            body.scene_code,
+            body.payload or {},
+        )
     except ValueError as exc:
         return {
             "status": "error",
             "message": str(exc),
             "sceneCode": body.scene_code,
         }
-    return await orchestrator.run_scaffold(body.scene_code, body.payload)
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "status": "error",
+            "message": str(exc),
+            "sceneCode": body.scene_code,
+        }
 
 
 @app.post("/v1/content", dependencies=[Depends(require_internal_token)])
