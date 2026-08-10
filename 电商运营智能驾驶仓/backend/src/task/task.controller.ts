@@ -12,6 +12,7 @@ import { RequestUser } from '../auth/jwt.strategy';
 import { CurrentUser } from '../common/auth/current-user.decorator';
 import { Public } from '../common/auth/public.decorator';
 import { Roles } from '../common/auth/roles.decorator';
+import { ApproveTaskDto } from './dto/approve-task.dto';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { ListTasksQueryDto } from './dto/list-tasks.query.dto';
 import { TaskStatsQueryDto } from './dto/task-stats.query.dto';
@@ -60,6 +61,16 @@ export class TaskController {
   @Roles('operator', 'ops_lead', 'admin')
   create(@CurrentUser() user: RequestUser, @Body() body: CreateTaskDto) {
     return this.taskService.createManualTask(user, body);
+  }
+
+  @Post(':taskId/approve')
+  @Roles('ops_lead', 'admin')
+  approve(
+    @CurrentUser() user: RequestUser,
+    @Param('taskId', ParseIntPipe) taskId: number,
+    @Body() body: ApproveTaskDto,
+  ) {
+    return this.taskService.approveTask(user, taskId, body);
   }
 
   @Patch(':taskId')

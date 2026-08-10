@@ -7,6 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { RequestUser } from '../auth/jwt.strategy';
+import { AuditLog } from './entities/audit-log.entity';
 import { OpsTaskStep } from './entities/ops-task-step.entity';
 import { OpsTask } from './entities/ops-task.entity';
 import {
@@ -325,6 +326,61 @@ export class TaskService {
     });
 
     return { task: await this.getTaskById(user, taskId) };
+  }
+
+  /**
+   * 主管审批：通过 → done；驳回 → in_progress。写入 audit_log。
+   */
+  async approveTask(
+    user: RequestUser,
+    taskId: number,
+    body: { approved: boolean; comment?: string },
+  ): Promise<{ taskId: number; status: string }> {
+    assertCanApprove(user);
+
+    return this.dataSource.transaction(async (manager) => {
+      const taskRepo = manager.getRepository(OpsTask);
+      const auditRepo = manager.getRepository(AuditLog);
+      const task = await taskRepo.findOne({ where: { id: String(taskId) } });
+      if (!task) {
+        throw new NotFoundException('任务不存在');
+      }
+      if (task.status !== 'pending_review') {
+        throw new BadRequestException('仅待审核任务可审批');
+      }
+
+      const nextStatus = body.approved ? 'done' : 'in_progress';
+      assertValidStatusTransition(task.status, nextStatus);
+      task.status = nextStatus;
+      task.updatedAt = new Date();
+      await taskRepo.save(task);
+
+      const comment = body.comment?.trim() || '';
+      await auditRepo.save(
+        auditRepo.create({
+          userId: String(user.id),
+          action: body.approved ? 'approve_task' : 'reject_task',
+          module: 'task',
+          traceId: null,
+          inputSummary: JSON.stringify({
+            taskId,
+            approved: body.approved,
+            comment: comment || null,
+          }),
+          toolResultSummary: null,
+          outputSummary: JSON.stringify({ taskId, status: nextStatus }),
+          success: true,
+        }),
+      );
+
+      return { taskId, status: nextStatus };
+    });
+  }
+}
+
+function assertCanApprove(user: RequestUser): void {
+  if (!user.roleCodes.includes('ops_lead') && !user.roleCodes.includes('admin')) {
+    throw new ForbiddenException('仅主管可审批');
   }
 }
 

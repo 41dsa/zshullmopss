@@ -710,6 +710,25 @@ export async function patchTaskStep(
   })
 }
 
+export async function approveTask(
+  taskId: number,
+  body: { approved: boolean; comment?: string },
+): Promise<{ taskId: number; status: string }> {
+  if (USE_MOCK) {
+    await delay(200)
+    const found = MOCK_TODAY_TASKS.find((item) => item.id === taskId)
+    if (!found) throw new Error('任务不存在')
+    if (found.status !== 'pending_review') throw new Error('仅待审核任务可审批')
+    const status = body.approved ? 'done' : 'in_progress'
+    found.status = status
+    return { taskId, status }
+  }
+  return request<{ taskId: number; status: string }>(`/api/v1/tasks/${taskId}/approve`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
 export async function fetchProductData(productId: number): Promise<ProductDataView> {
   if (USE_MOCK) {
     await delay(200)

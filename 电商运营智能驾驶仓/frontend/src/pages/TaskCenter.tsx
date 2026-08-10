@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
+  approveTask,
   createTask,
   fetchTaskStats,
   fetchTasks,
@@ -93,6 +94,7 @@ export default function TaskCenter() {
   const focusTaskId = Number(searchParams.get('taskId') || 0) || null
   const me = getStoredUser()
   const canTeamScope = Boolean(me?.roleCodes.includes('ops_lead') || me?.roleCodes.includes('admin'))
+  const canApprove = canTeamScope
 
   const [tasks, setTasks] = useState<BoardTask[]>([])
   const [stats, setStats] = useState<TaskStatsView>(emptyStats)
@@ -190,6 +192,15 @@ export default function TaskCenter() {
       setActionError('请先完成全部步骤后再提交审核')
       return
     }
+    // 待审核 → 通过/驳回：走审批接口（写审计）
+    if (current.apiStatus === 'pending_review' && (target === 'done' || target === 'in_progress')) {
+      if (!canApprove) {
+        setActionError('仅主管可审批通过或驳回')
+        return
+      }
+      await runApprove(id, target === 'done')
+      return
+    }
     try {
       const updated = await patchTask(id, { status: target })
       const map = new Map(users.map((user) => [user.id, user]))
@@ -200,6 +211,29 @@ export default function TaskCenter() {
       setStats(await fetchTaskStats(scope))
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '状态更新失败')
+      await reload()
+    }
+  }
+
+  async function runApprove(taskId: number, approved: boolean, comment?: string) {
+    setActionError('')
+    try {
+      const result = await approveTask(taskId, { approved, comment })
+      setTasks((prev) =>
+        prev.map((task) =>
+          task.id === taskId
+            ? {
+                ...task,
+                apiStatus: result.status as Exclude<ApiStatus, ''>,
+                status: mapApiStatus(result.status),
+              }
+            : task,
+        ),
+      )
+      const scope = canTeamScope ? 'team' : 'self'
+      setStats(await fetchTaskStats(scope))
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '审批失败')
       await reload()
     }
   }
@@ -438,6 +472,31 @@ export default function TaskCenter() {
                             style={{ width: `${task.progressPercent}%` }}
                           />
                         </div>
+                      </div>
+                    ) : null}
+                    {canApprove && task.apiStatus === 'pending_review' ? (
+                      <div className="mt-2 flex gap-2">
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            void runApprove(task.id, true)
+                          }}
+                          className="flex-1 text-[11px] font-medium text-white bg-[#059669] hover:bg-[#047857] rounded-md py-1.5"
+                        >
+                          通过
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            const comment = window.prompt('驳回原因（可选）') ?? undefined
+                            void runApprove(task.id, false, comment || undefined)
+                          }}
+                          className="flex-1 text-[11px] font-medium text-[#b45309] bg-[#fffbeb] border border-[#fde68a] hover:bg-[#fef3c7] rounded-md py-1.5"
+                        >
+                          驳回
+                        </button>
                       </div>
                     ) : null}
                   </div>
