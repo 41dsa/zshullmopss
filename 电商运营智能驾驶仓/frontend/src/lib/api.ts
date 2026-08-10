@@ -418,6 +418,53 @@ export interface DashboardOverviewView {
   empty: boolean
 }
 
+export interface DiagnosisHighlightView {
+  reportId: number
+  productId: number
+  productName: string
+  problem: string
+  reasonSummary: string
+  suggestionSummary: string
+  priority: string
+  createdAt: string
+}
+
+export interface DiagnosisHighlightsResult {
+  list: DiagnosisHighlightView[]
+  generated: boolean
+  llmMode: string | null
+}
+
+export async function fetchDiagnosisHighlights(
+  limit = 5,
+  refresh = false,
+): Promise<DiagnosisHighlightsResult> {
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      list: [
+        {
+          reportId: 1,
+          productId: 2,
+          productName: '模拟商品·无线蓝牙耳机',
+          problem: '转化率近 48 小时下降约 22%',
+          reasonSummary: '竞品降价抢流；主图点击率低于类目均值',
+          suggestionSummary: '对齐竞品定价区间；补充场景化主图 A/B',
+          priority: 'high',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+      generated: refresh,
+      llmMode: 'mock',
+    }
+  }
+  const query = new URLSearchParams({ limit: String(limit) })
+  if (refresh) query.set('refresh', 'true')
+  return request<DiagnosisHighlightsResult>(
+    `/api/v1/dashboard/diagnosis-highlights?${query.toString()}`,
+  )
+}
+
 export async function fetchDashboardOverview(
   compareType: 'wow' | 'dod' = 'wow',
 ): Promise<DashboardOverviewView> {

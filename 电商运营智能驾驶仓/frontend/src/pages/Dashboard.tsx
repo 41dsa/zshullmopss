@@ -4,7 +4,12 @@ import {
   AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid,
   Tooltip, ResponsiveContainer
 } from 'recharts'
-import { fetchDashboardOverview, type DashboardOverviewView } from '@/lib/api'
+import {
+  fetchDashboardOverview,
+  fetchDiagnosisHighlights,
+  type DashboardOverviewView,
+  type DiagnosisHighlightView,
+} from '@/lib/api'
 import { formatCentsToYuan, formatChangeRate, formatDateTime, formatPercent } from '@/lib/format'
 
 const gmvData = [
@@ -94,30 +99,6 @@ function buildKpis(overview: DashboardOverviewView | null, loading: boolean): Kp
   ]
 }
 
-const aiDiagnosis = [
-  {
-    severity: 'warning',
-    title: '检测到转化率下降',
-    desc: '商品 #DY-2847「无线耳机 Pro」过去 48 小时转化率下降 22%。疑似原因：抖音竞品降价抢流。',
-    action: '查看定价',
-    actionColor: '#f59e0b',
-  },
-  {
-    severity: 'info',
-    title: '流量爆发机会',
-    desc: '「便携充电宝」搜索量本周上涨 340%。当前库存 1,200 件，适合发起限时闪购活动。',
-    action: '创建活动',
-    actionColor: '#2563eb',
-  },
-  {
-    severity: 'success',
-    title: '爆款：护肤套装',
-    desc: '护肤套装 SKU-5521 近 3 日成交 ¥89,400，为类目均值的 3.2 倍。AI 建议加大广告投放。',
-    action: '加投广告',
-    actionColor: '#059669',
-  },
-]
-
 const tasks = [
   { id: 1, text: '审核 12 个商品的 AI 生成详情文案', priority: '高', due: '今天', done: false },
   { id: 2, text: '复盘抖音闪购定价策略', priority: '高', due: '今天', done: false },
@@ -156,6 +137,14 @@ export default function Dashboard() {
   const [overview, setOverview] = useState<DashboardOverviewView | null>(null)
   const [overviewLoading, setOverviewLoading] = useState(true)
   const [overviewError, setOverviewError] = useState('')
+  const [highlights, setHighlights] = useState<DiagnosisHighlightView[]>([])
+  const [highlightsLoading, setHighlightsLoading] = useState(true)
+  const [highlightsRefreshing, setHighlightsRefreshing] = useState(false)
+  const [highlightsError, setHighlightsError] = useState('')
+  const [highlightsMeta, setHighlightsMeta] = useState<{ generated: boolean; llmMode: string | null }>({
+    generated: false,
+    llmMode: null,
+  })
 
   useEffect(() => {
     let cancelled = false
@@ -180,18 +169,36 @@ export default function Dashboard() {
     }
   }, [])
 
+  async function loadHighlights(refresh = false) {
+    if (refresh) setHighlightsRefreshing(true)
+    else setHighlightsLoading(true)
+    setHighlightsError('')
+    try {
+      const result = await fetchDiagnosisHighlights(5, refresh)
+      setHighlights(result.list)
+      setHighlightsMeta({ generated: result.generated, llmMode: result.llmMode })
+    } catch (error) {
+      setHighlights([])
+      setHighlightsError(error instanceof Error ? error.message : '加载诊断摘要失败')
+    } finally {
+      setHighlightsLoading(false)
+      setHighlightsRefreshing(false)
+    }
+  }
+
+  useEffect(() => {
+    void loadHighlights(false)
+  }, [])
+
   const kpis = buildKpis(overview, overviewLoading)
+  const latestHighlightAt = highlights[0]?.createdAt
 
   const toggleTask = (id: number) => {
     setTaskList(prev => prev.map(t => t.id === id ? { ...t, done: !t.done } : t))
   }
 
-  const handleDiagnosisAction = (action: string) => {
-    if (action.includes('定价') || action.includes('广告') || action.includes('活动')) {
-      navigate('/products')
-      return
-    }
-    navigate('/assistant')
+  const openDiagnosisDetail = (item: DiagnosisHighlightView) => {
+    navigate(`/products?productId=${item.productId}&reportId=${item.reportId}`)
   }
 
   return (
@@ -277,33 +284,62 @@ export default function Dashboard() {
               </div>
               <h2 className="text-[14px] font-semibold text-[#0f1117]">AI 经营诊断</h2>
             </div>
-            <span className="text-[11px] text-[#9ca3af]">5 分钟前更新</span>
+            <div className="flex items-center gap-3">
+              <span className="text-[11px] text-[#9ca3af]">
+                {latestHighlightAt
+                  ? `更新于 ${formatDateTime(latestHighlightAt)}`
+                  : '无报告时将自动调用 LLM'}
+                {highlightsMeta.llmMode ? ` · ${highlightsMeta.llmMode}` : ''}
+              </span>
+              <button
+                type="button"
+                disabled={highlightsLoading || highlightsRefreshing}
+                onClick={() => void loadHighlights(true)}
+                className="text-[11px] font-medium text-[#2563eb] hover:underline disabled:opacity-50"
+              >
+                {highlightsRefreshing ? '诊断中…' : '重新诊断'}
+              </button>
+            </div>
           </div>
           <div className="space-y-3">
-            {aiDiagnosis.map((d, i) => (
-              <div key={i} className={`p-4 rounded-lg border ${
-                d.severity === 'warning' ? 'bg-[#fffbeb] border-[#fde68a]' :
-                d.severity === 'info' ? 'bg-[#eff6ff] border-[#bfdbfe]' :
-                'bg-[#f0fdf4] border-[#bbf7d0]'
-              }`}>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className={`w-1.5 h-1.5 rounded-full shrink-0`} style={{ background: d.actionColor }}/>
-                      <span className="text-[13px] font-semibold text-[#0f1117]">{d.title}</span>
-                    </div>
-                    <p className="text-[12px] text-[#374151] leading-relaxed">{d.desc}</p>
-                  </div>
-                  <button
-                    onClick={() => handleDiagnosisAction(d.action)}
-                    className="shrink-0 text-[11px] font-semibold px-3 py-1.5 rounded-md border transition-all hover:opacity-80 whitespace-nowrap"
-                    style={{ color: d.actionColor, borderColor: d.actionColor, background: 'white' }}
-                  >
-                    {d.action} →
-                  </button>
-                </div>
+            {highlightsLoading ? (
+              <div className="text-[12px] text-[#9ca3af] py-6 text-center">
+                正在经 Agent Worker 生成诊断（mock/http LLM）…
               </div>
-            ))}
+            ) : highlightsError ? (
+              <div className="text-[12px] text-[#dc2626] py-4">{highlightsError}</div>
+            ) : highlights.length === 0 ? (
+              <div className="text-[12px] text-[#6b7280] py-6 text-center border border-dashed border-[#e5e7eb] rounded-lg">
+                暂无高优先级诊断。请先同步商品，再点「重新诊断」；需启动 agent-worker。
+              </div>
+            ) : (
+              highlights.map((item) => (
+                <div key={item.reportId} className="p-4 rounded-lg border bg-[#fffbeb] border-[#fde68a]">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-[#f59e0b]" />
+                        <span className="text-[13px] font-semibold text-[#0f1117]">{item.problem}</span>
+                      </div>
+                      <p className="text-[11px] text-[#9ca3af] mb-1">
+                        {item.productName} · #{item.productId} · 报告 {item.reportId}
+                      </p>
+                      <p className="text-[12px] text-[#374151] leading-relaxed">
+                        原因：{item.reasonSummary || '—'}。建议：{item.suggestionSummary || '—'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openDiagnosisDetail(item)}
+                      className="shrink-0 text-[11px] font-semibold px-3 py-1.5 rounded-md border transition-all hover:opacity-80 whitespace-nowrap"
+                      style={{ color: '#f59e0b', borderColor: '#f59e0b', background: 'white' }}
+                    >
+                      查看分析 →
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
 

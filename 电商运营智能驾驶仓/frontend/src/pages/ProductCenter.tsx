@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { RadarChart, Radar, PolarGrid, PolarAngleAxis, ResponsiveContainer, Tooltip } from 'recharts'
 import { fetchProductData, type ProductDataView } from '@/lib/api'
 import { formatCentsToYuan, formatDateTime } from '@/lib/format'
@@ -50,25 +50,28 @@ function AIScoreBar({ score }: { score: number }) {
 
 export default function ProductCenter() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const [selected, setSelected] = useState(products[0])
   const [search, setSearch] = useState('')
   const [lookupId, setLookupId] = useState('1')
   const [liveProduct, setLiveProduct] = useState<ProductDataView | null>(null)
   const [lookupLoading, setLookupLoading] = useState(false)
   const [lookupError, setLookupError] = useState('')
+  const reportIdFromQuery = searchParams.get('reportId')
 
   const filtered = products.filter(p =>
     p.name.toLowerCase().includes(search.toLowerCase()) ||
     p.category.toLowerCase().includes(search.toLowerCase())
   )
 
-  async function loadLiveProduct() {
-    const productId = Number(lookupId)
+  async function loadLiveProduct(productIdInput?: string) {
+    const productId = Number(productIdInput ?? lookupId)
     if (!Number.isInteger(productId) || productId <= 0) {
       setLookupError('请输入有效的商品 ID（正整数）')
       setLiveProduct(null)
       return
     }
+    setLookupId(String(productId))
     setLookupLoading(true)
     setLookupError('')
     try {
@@ -82,6 +85,14 @@ export default function ProductCenter() {
     }
   }
 
+  useEffect(() => {
+    const productId = searchParams.get('productId')
+    if (!productId) return
+    void loadLiveProduct(productId)
+    // 仅在路由带入商品 ID 时自动查询
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams])
+
   return (
     <div className="flex gap-4 max-w-[1400px]">
       {/* Product table */}
@@ -91,6 +102,7 @@ export default function ProductCenter() {
             <div className="text-[12px] font-semibold text-[#0f1117]">同步商品查询</div>
             <p className="text-[11px] text-[#6b7280] mt-0.5">
               按数据库商品 ID 拉取基础信息与近 7 日指标（与诊断 Tool 同源）
+              {reportIdFromQuery ? ` · 来自诊断报告 #${reportIdFromQuery}` : ''}
             </p>
           </div>
           <label className="text-[11px] text-[#6b7280]">

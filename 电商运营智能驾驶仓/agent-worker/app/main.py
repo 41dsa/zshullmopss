@@ -1,6 +1,7 @@
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
+from app.agents.product_diagnose import diagnose_product
 from app.config import get_settings
 from app.llm.client import LlmClient
 from app.orchestrator import Orchestrator
@@ -41,8 +42,26 @@ async def tools() -> dict:
 
 
 @app.post("/v1/diagnose", dependencies=[Depends(require_internal_token)])
-async def diagnose(body: ScaffoldRequest, orchestrator: Orchestrator = Depends(get_orchestrator)) -> dict:
-    return await orchestrator.run_scaffold("diagnose", body.payload)
+async def diagnose(body: ScaffoldRequest) -> dict:
+    """真实诊断：拉商品数据 + LLM（mock/http）结构化落库前结果。"""
+    settings = get_settings()
+    payload = body.payload or {}
+    product_id = payload.get("productId") or payload.get("product_id")
+    if product_id is None:
+        return {
+            "status": "error",
+            "message": "productId required",
+            "sceneCode": "diagnose",
+        }
+    try:
+        return await diagnose_product(settings, LlmClient(settings), int(product_id))
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "status": "error",
+            "message": str(exc),
+            "sceneCode": "diagnose",
+            "productId": int(product_id),
+        }
 
 
 @app.post("/v1/assistant", dependencies=[Depends(require_internal_token)])

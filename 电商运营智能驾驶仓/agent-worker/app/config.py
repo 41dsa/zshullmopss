@@ -10,10 +10,10 @@ class Settings(BaseSettings):
     port: int = 8000
     internal_token: str = "dev-internal-token-change-me"
 
-    llm_mode: str = "mock"  # mock | http
+    llm_mode: str = "http"  # mock | http；无 Key 时 client 仍回退 mock
     llm_base_url: str = ""
     llm_api_key: str = ""
-    llm_model: str = "gpt-compatible"
+    llm_model: str = "deepseek-chat"
     llm_temperature: float = 0.3
     llm_timeout_seconds: float = 30.0
 
