@@ -262,6 +262,114 @@ export async function fetchMetricDefinitions(): Promise<{ list: MetricDefinition
   return request<{ list: MetricDefinitionView[] }>('/api/v1/metrics/definitions')
 }
 
+export interface SalesDailyRow {
+  statDate: string
+  gmvCent: number
+  grossProfitCent: number
+  productSalesQty: number
+  dataUpdatedAt: string
+}
+
+export interface OrderDailyRow {
+  statDate: string
+  orderCount: number
+  avgOrderValueCent: number | null
+  dataUpdatedAt: string
+}
+
+export interface TrafficDailyRow {
+  statDate: string
+  pv: number
+  uv: number | null
+  searchTraffic: number | null
+  clickCount: number | null
+  dataUpdatedAt: string
+}
+
+export interface DataListResult<T> {
+  list: T[]
+  dataUpdatedAt: string | null
+}
+
+function buildDateQuery(params: { startDate: string; endDate: string; productId?: number }): string {
+  const search = new URLSearchParams({
+    startDate: params.startDate,
+    endDate: params.endDate,
+  })
+  if (params.productId != null) {
+    search.set('productId', String(params.productId))
+  }
+  return search.toString()
+}
+
+export async function fetchSalesData(params: {
+  startDate: string
+  endDate: string
+  productId?: number
+}): Promise<DataListResult<SalesDailyRow>> {
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      list: [
+        {
+          statDate: params.endDate,
+          gmvCent: 19840000,
+          grossProfitCent: 5952000,
+          productSalesQty: 490,
+          dataUpdatedAt: new Date().toISOString(),
+        },
+      ],
+      dataUpdatedAt: new Date().toISOString(),
+    }
+  }
+  return request<DataListResult<SalesDailyRow>>(`/api/v1/data/sales?${buildDateQuery(params)}`)
+}
+
+export async function fetchOrdersData(params: {
+  startDate: string
+  endDate: string
+}): Promise<DataListResult<OrderDailyRow>> {
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      list: [
+        {
+          statDate: params.endDate,
+          orderCount: 490,
+          avgOrderValueCent: 40500,
+          dataUpdatedAt: new Date().toISOString(),
+        },
+      ],
+      dataUpdatedAt: new Date().toISOString(),
+    }
+  }
+  return request<DataListResult<OrderDailyRow>>(`/api/v1/data/orders?${buildDateQuery(params)}`)
+}
+
+export async function fetchTrafficData(params: {
+  startDate: string
+  endDate: string
+  productId?: number
+}): Promise<DataListResult<TrafficDailyRow>> {
+  if (USE_MOCK) {
+    await delay(200)
+    return {
+      list: [
+        {
+          statDate: params.endDate,
+          pv: 18000,
+          uv: 12840,
+          searchTraffic: 4320,
+          clickCount: 1500,
+          dataUpdatedAt: new Date().toISOString(),
+        },
+      ],
+      dataUpdatedAt: new Date().toISOString(),
+    }
+  }
+  return request<DataListResult<TrafficDailyRow>>(`/api/v1/data/traffic?${buildDateQuery(params)}`)
+}
+
 export async function fetchPlatformSyncJob(jobId: number): Promise<PlatformSyncJobView> {
   if (USE_MOCK) {
     await delay(150)

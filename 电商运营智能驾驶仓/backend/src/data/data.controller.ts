@@ -1,12 +1,34 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Query } from '@nestjs/common';
 import { Public } from '../common/auth/public.decorator';
+import { Roles } from '../common/auth/roles.decorator';
+import { DataRangeQueryDto } from './dto/data-range.query.dto';
+import { DataService } from './data.service';
 
-/** Data 模块占位控制器；业务接口在后续功能任务中实现 */
 @Controller('data')
 export class DataController {
+  constructor(private readonly dataService: DataService) {}
+
   @Public()
   @Get('_meta')
   meta() {
-    return { module: 'data', status: 'scaffold' };
+    return { module: 'data', status: 'ready' };
+  }
+
+  @Get('sales')
+  @Roles('operator', 'ops_lead', 'boss', 'admin')
+  listSales(@Query() query: DataRangeQueryDto) {
+    return this.dataService.listSales(query.startDate, query.endDate, query.productId);
+  }
+
+  @Get('orders')
+  @Roles('operator', 'ops_lead', 'boss', 'admin')
+  listOrders(@Query() query: DataRangeQueryDto) {
+    return this.dataService.listOrders(query.startDate, query.endDate);
+  }
+
+  @Get('traffic')
+  @Roles('operator', 'ops_lead', 'boss', 'admin')
+  listTraffic(@Query() query: DataRangeQueryDto) {
+    return this.dataService.listTraffic(query.startDate, query.endDate, query.productId);
   }
 }
