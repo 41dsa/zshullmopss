@@ -209,7 +209,7 @@ export default function Settings() {
   const [probingAgentCode, setProbingAgentCode] = useState<string | null>(null)
   const [probeTips, setProbeTips] = useState<Record<string, string>>({})
   const [quotaDrafts, setQuotaDrafts] = useState<Record<string, string>>({})
-  const [botIdDrafts, setBotIdDrafts] = useState<Record<string, string>>({})
+  const [workflowIdDrafts, setWorkflowIdDrafts] = useState<Record<string, string>>({})
   const [difyModeDrafts, setDifyModeDrafts] = useState<Record<string, string>>({})
   const [difyApiKeyDrafts, setDifyApiKeyDrafts] = useState<Record<string, string>>({})
   const [members, setMembers] = useState<MemberUser[]>([])
@@ -390,14 +390,19 @@ export default function Settings() {
         if (cancelled) return
         setAgentCatalog(result.list)
         const drafts: Record<string, string> = {}
-        const botDrafts: Record<string, string> = {}
+        const workflowDrafts: Record<string, string> = {}
         const difyModes: Record<string, string> = {}
         const difyKeys: Record<string, string> = {}
         for (const item of result.list) {
           drafts[item.agentCode] = String(item.quotaDaily)
           if (item.provider === 'coze') {
-            const botId = item.providerConfig?.botId ?? item.providerConfig?.bot_id
-            botDrafts[item.agentCode] = typeof botId === 'string' ? botId : ''
+            const workflowId =
+              item.providerConfig?.workflowId ??
+              item.providerConfig?.workflow_id ??
+              item.providerConfig?.botId ??
+              item.providerConfig?.bot_id
+            workflowDrafts[item.agentCode] =
+              typeof workflowId === 'string' ? workflowId : ''
           }
           if (item.provider === 'dify') {
             const mode = item.providerConfig?.mode
@@ -407,7 +412,7 @@ export default function Settings() {
           }
         }
         setQuotaDrafts(drafts)
-        setBotIdDrafts(botDrafts)
+        setWorkflowIdDrafts(workflowDrafts)
         setDifyModeDrafts(difyModes)
         setDifyApiKeyDrafts(difyKeys)
       } catch (error) {
@@ -576,10 +581,14 @@ export default function Settings() {
         [agentCode]: String(updated.quotaDaily),
       }))
       if (updated.provider === 'coze') {
-        const botId = updated.providerConfig?.botId ?? updated.providerConfig?.bot_id
-        setBotIdDrafts((current) => ({
+        const workflowId =
+          updated.providerConfig?.workflowId ??
+          updated.providerConfig?.workflow_id ??
+          updated.providerConfig?.botId ??
+          updated.providerConfig?.bot_id
+        setWorkflowIdDrafts((current) => ({
           ...current,
-          [agentCode]: typeof botId === 'string' ? botId : '',
+          [agentCode]: typeof workflowId === 'string' ? workflowId : '',
         }))
       }
       if (updated.provider === 'dify') {
@@ -606,9 +615,14 @@ export default function Settings() {
     try {
       const result = await probeAgentMarketProvider(agentCode, { forceMock })
       const targetPart = result.target?.summary ? ` · ${result.target.summary}` : ''
-      const tip = result.ok
+      let tip = result.ok
         ? `连通成功${result.mocked ? '（Mock）' : ''} · ${result.latencyMs ?? '—'}ms${targetPart}`
         : `连通失败：${result.message}${targetPart}`
+      if (result.ok && result.providerEnabled === false) {
+        tip += ` · 注意：AI 配置里该 Provider 总开关仍关闭，场景入口不会出现；请开启「${
+          String(result.provider || '').toLowerCase() === 'coze' ? 'Coze' : 'Dify'
+        } 开关」并保存`
+      }
       setProbeTips((current) => ({ ...current, [agentCode]: tip }))
       setSavedTip(`${agentCode}: ${tip}`)
     } catch (error) {
@@ -1384,8 +1398,8 @@ export default function Settings() {
                     外部工作流（T4-01 · 波次 C · Coze / Dify）
                   </h3>
                   <p className="text-[11px] text-[#9ca3af] mt-0.5">
-                    此处配置平台凭证与总开关。Dify 用 App Key 选应用，入参按约定自动注入；专家级 Key
-                    可在 Agent 市场覆盖。总开关关闭时协作仅用本地专家。
+                    此处配置平台凭证与总开关。总开关 + Agent
+                    市场上架后，才会出现在 AI 助手「场景快捷入口」；探测连通只验 Key，不会自动出现入口。
                   </p>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1532,7 +1546,7 @@ export default function Settings() {
               <h2 className="text-[14px] font-semibold text-[#0f1117]">Agent 市场</h2>
               <p className="text-[11px] text-[#9ca3af] mt-0.5">
                 上下架与配额。Dify：选模式 +（可选）专家 App Key 即连应用，入参按约定自动注入，无需手写
-                JSON。Coze 仍需 Bot ID。深链 /settings?tab=agents
+                JSON。Coze 需 Workflow ID。深链 /settings?tab=agents
               </p>
             </div>
             {agentsLoading ? (
@@ -1544,14 +1558,19 @@ export default function Settings() {
                 {agentCatalog.map((item) => {
                   const quotaDraft = quotaDrafts[item.agentCode] ?? String(item.quotaDaily)
                   const quotaChanged = Number(quotaDraft) !== item.quotaDaily
-                  const botIdDraft = botIdDrafts[item.agentCode] ?? ''
-                  const currentBotId =
-                    typeof item.providerConfig?.botId === 'string'
-                      ? item.providerConfig.botId
-                      : typeof item.providerConfig?.bot_id === 'string'
-                        ? item.providerConfig.bot_id
-                        : ''
-                  const botIdChanged = item.provider === 'coze' && botIdDraft !== currentBotId
+                  const workflowIdDraft = workflowIdDrafts[item.agentCode] ?? ''
+                  const currentWorkflowId =
+                    typeof item.providerConfig?.workflowId === 'string'
+                      ? item.providerConfig.workflowId
+                      : typeof item.providerConfig?.workflow_id === 'string'
+                        ? item.providerConfig.workflow_id
+                        : typeof item.providerConfig?.botId === 'string'
+                          ? item.providerConfig.botId
+                          : typeof item.providerConfig?.bot_id === 'string'
+                            ? item.providerConfig.bot_id
+                            : ''
+                  const workflowIdChanged =
+                    item.provider === 'coze' && workflowIdDraft !== currentWorkflowId
                   const difyModeDraft = difyModeDrafts[item.agentCode] ?? 'chat'
                   const currentDifyMode =
                     typeof item.providerConfig?.mode === 'string' &&
@@ -1564,9 +1583,9 @@ export default function Settings() {
                     (difyModeDraft !== currentDifyMode || difyApiKeyDraft.trim() !== '')
                   const targetHint =
                     item.provider === 'coze'
-                      ? currentBotId
-                        ? `目标 Bot：${currentBotId}`
-                        : '目标 Bot：未配置 botId'
+                      ? currentWorkflowId
+                        ? `目标工作流：${currentWorkflowId}`
+                        : '目标工作流：未配置 workflowId'
                       : item.provider === 'dify'
                         ? currentDifyMode === 'workflow'
                           ? 'Workflow：场景直聊走 /workflows/run · 探测仅校验 Key（不跑全量）'
@@ -1669,32 +1688,36 @@ export default function Settings() {
                           <>
                             <div>
                               <label className="text-[11px] font-medium text-[#6b7280] block mb-1.5">
-                                Coze Bot ID
+                                Coze Workflow ID
                               </label>
                               <input
                                 type="text"
-                                value={botIdDraft}
+                                value={workflowIdDraft}
                                 onChange={(event) =>
-                                  setBotIdDrafts((current) => ({
+                                  setWorkflowIdDrafts((current) => ({
                                     ...current,
                                     [item.agentCode]: event.target.value,
                                   }))
                                 }
-                                placeholder="扣子 Bot ID"
+                                placeholder="工作流 URL 中的 workflow_id"
                                 className="w-56 text-[12px] px-3 py-2 bg-[#f8f9fa] border border-[#e5e7eb] rounded-md"
                               />
                             </div>
                             <button
                               type="button"
-                              disabled={savingAgentCode === item.agentCode || !botIdChanged}
+                              disabled={
+                                savingAgentCode === item.agentCode || !workflowIdChanged
+                              }
                               onClick={() =>
                                 void applyAgentCatalogUpdate(item.agentCode, {
-                                  providerConfig: { botId: botIdDraft.trim() },
+                                  providerConfig: {
+                                    workflowId: workflowIdDraft.trim(),
+                                  },
                                 })
                               }
                               className="px-3 py-2 text-[12px] font-medium border border-[#e5e7eb] rounded-lg hover:bg-[#f8f9fa] disabled:opacity-50"
                             >
-                              保存 Bot ID
+                              保存 Workflow ID
                             </button>
                           </>
                         ) : null}

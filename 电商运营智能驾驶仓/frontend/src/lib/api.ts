@@ -2902,7 +2902,7 @@ export async function fetchAgentMarketCatalog(): Promise<{ list: AgentCatalogIte
           quotaDaily: 100,
           sortOrder: 210,
           provider: 'coze',
-          providerConfig: { botId: '' },
+          providerConfig: { workflowId: '' },
           credentialRef: 'external_workflow.coze.api_key',
           hasProviderApiKey: false,
           hasLocalProviderApiKey: false,
@@ -2974,6 +2974,7 @@ export interface ProviderProbeResult {
   target: {
     mode: string | null
     botId: string | null
+    workflowId?: string | null
     runPath: string | null
     summary: string
   }
@@ -2996,6 +2997,7 @@ export async function probeAgentMarketProvider(
       target: {
         mode: 'chat',
         botId: null,
+        workflowId: null,
         runPath: null,
         summary: 'mode=chat · 目标=App API Key 所绑定的 Chat 应用',
       },

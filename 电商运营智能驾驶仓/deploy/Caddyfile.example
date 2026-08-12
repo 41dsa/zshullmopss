@@ -1,0 +1,27 @@
+# 将 YOUR_DOMAIN 换成真实域名；root 换成 frontend/dist 的绝对路径
+# 文档：https://caddyserver.com/docs/
+
+YOUR_DOMAIN {
+	encode gzip
+
+	# 前端静态
+	root * /var/www/cockpit/frontend/dist
+	try_files {path} /index.html
+	file_server
+
+	# API → Nest（仅本机；勿把 3000 暴露公网）
+	handle /api/* {
+		reverse_proxy 127.0.0.1:3000
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+		-Server
+	}
+
+	log {
+		output stdout
+	}
+}

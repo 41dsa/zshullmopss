@@ -63,6 +63,7 @@ export interface ProviderProbeResult {
   target: {
     mode: string | null;
     botId: string | null;
+    workflowId: string | null;
     runPath: string | null;
     summary: string;
   };
@@ -284,14 +285,30 @@ export class AgentMarketService {
         delete next.apiKey;
         delete next.api_key;
       }
-      // 已改为 runPath（如 /workflows/run），废弃 workflowId
-      delete next.workflowId;
-      delete next.workflow_id;
-      if (next.runPath === '' || next.run_path === '') {
-        delete next.runPath;
-        delete next.run_path;
+      // 空 workflowId 表示清除
+      if (next.workflowId === '' || next.workflow_id === '') {
+        delete next.workflowId;
+        delete next.workflow_id;
       }
-      // 无感接入：清理旧映射字段，避免继续透传
+      // 兼容：仅传 botId 时升迁为 workflowId（Coze 工作流）
+      const providerNow = normalizeProvider(
+        body.provider !== undefined ? body.provider : row.provider,
+      );
+      if (providerNow === 'coze') {
+        const hasWorkflow =
+          (typeof next.workflowId === 'string' && next.workflowId.trim()) ||
+          (typeof next.workflow_id === 'string' &&
+            String(next.workflow_id).trim());
+        const legacyBot =
+          (typeof next.botId === 'string' && next.botId.trim()) ||
+          (typeof next.bot_id === 'string' && String(next.bot_id).trim());
+        if (!hasWorkflow && legacyBot) {
+          next.workflowId = String(legacyBot).trim();
+          delete next.botId;
+          delete next.bot_id;
+        }
+      }
+      // Dify 无感接入：清理旧映射字段，避免继续透传（勿删 Coze 的 workflowId）
       delete next.queryInputKey;
       delete next.query_input_key;
       delete next.inputs;
@@ -393,6 +410,7 @@ export class AgentMarketService {
         target?: {
           mode?: string | null;
           botId?: string | null;
+          workflowId?: string | null;
           runPath?: string | null;
           summary?: string;
         };
@@ -408,6 +426,9 @@ export class AgentMarketService {
         target.summary = String(raw.target.summary).slice(0, 200);
         if (raw.target.mode != null) target.mode = String(raw.target.mode);
         if (raw.target.botId != null) target.botId = String(raw.target.botId);
+        if (raw.target.workflowId != null) {
+          target.workflowId = String(raw.target.workflowId);
+        }
         if (raw.target.runPath != null) {
           target.runPath = String(raw.target.runPath);
         }
@@ -433,6 +454,7 @@ export class AgentMarketService {
           target: {
             mode: target.mode,
             botId: target.botId,
+            workflowId: target.workflowId,
             runPath: target.runPath,
           },
         }).slice(0, 512),
@@ -540,10 +562,17 @@ function describeExternalTarget(
 ): ProviderProbeResult['target'] {
   const modeRaw = String(cfg.mode || '').trim().toLowerCase() || null;
   const botId = String(cfg.botId || cfg.bot_id || '').trim() || null;
+  let workflowId =
+    String(cfg.workflowId || cfg.workflow_id || '').trim() || null;
+  if (!workflowId && provider === 'coze' && botId) {
+    workflowId = botId;
+  }
   const parts: string[] = [];
   let runPath: string | null = null;
   if (provider === 'coze') {
-    parts.push(botId ? `botId=${botId}` : 'botId=未配置');
+    parts.push(workflowId ? `workflowId=${workflowId}` : 'workflowId=未配置');
+    runPath = '/v1/workflow/run';
+    parts.push(`path=${runPath}`);
   } else if (provider === 'dify') {
     const mode = modeRaw || 'chat';
     parts.push(`mode=${mode}`);
@@ -558,8 +587,11 @@ function describeExternalTarget(
     parts.push(provider);
   }
   return {
-    mode: modeRaw || (provider === 'dify' ? 'chat' : null),
-    botId,
+    mode:
+      modeRaw ||
+      (provider === 'coze' ? 'workflow_run' : provider === 'dify' ? 'chat' : null),
+    botId: provider === 'coze' && botId && botId !== workflowId ? botId : null,
+    workflowId,
     runPath,
     summary: parts.join(' · '),
   };
@@ -585,6 +617,15 @@ function mergeWorkerProviderConfig(
     }
     if (!cfg.apiBase && !cfg.api_base && policy.cozeApiBase) {
       cfg.apiBase = policy.cozeApiBase;
+    }
+    const hasWorkflow =
+      (typeof cfg.workflowId === 'string' && cfg.workflowId.trim()) ||
+      (typeof cfg.workflow_id === 'string' && String(cfg.workflow_id).trim());
+    const legacyBot =
+      (typeof cfg.botId === 'string' && cfg.botId.trim()) ||
+      (typeof cfg.bot_id === 'string' && String(cfg.bot_id).trim());
+    if (!hasWorkflow && legacyBot) {
+      cfg.workflowId = String(legacyBot).trim();
     }
   }
   return cfg;

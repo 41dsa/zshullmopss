@@ -158,8 +158,8 @@ async def probe_external_provider(
     if adapter_or_none is None:
         raise ExternalProviderDisabledError(f"unknown provider: {code}")
 
-    # Dify：轻量探测（不跑 /workflows/run）
-    if code == "dify" and hasattr(adapter_or_none, "probe_light"):
+    # Dify / Coze：优先轻量探测
+    if code in ("dify", "coze") and hasattr(adapter_or_none, "probe_light"):
         light = await adapter_or_none.probe_light(cfg)  # type: ignore[attr-defined]
         target = _describe_target(code, cfg)
         form_keys = light.get("userInputFormKeys") or []
@@ -168,6 +168,16 @@ async def probe_external_provider(
                 **target,
                 "summary": f"{target.get('summary') or ''} · 开始变量={','.join(form_keys)}".strip(
                     " ·"
+                ),
+            }
+        wf = light.get("workflowId")
+        if wf:
+            target = {
+                **target,
+                "summary": (
+                    f"workflowId={wf}"
+                    if not target.get("summary")
+                    else str(target.get("summary"))
                 ),
             }
         return {
@@ -180,9 +190,10 @@ async def probe_external_provider(
             "providerMeta": {
                 "mode": light.get("mode") or target.get("mode"),
                 "mock": False,
-                "probe": "parameters",
+                "probe": "light",
                 "path": light.get("path"),
                 "apiHost": light.get("apiHost"),
+                "workflowId": light.get("workflowId"),
             },
         }
 
@@ -216,10 +227,22 @@ async def probe_external_provider(
 def _describe_target(provider: str, cfg: dict[str, Any]) -> dict[str, Any]:
     mode = str(cfg.get("mode") or "").strip().lower() or None
     bot_id = str(cfg.get("botId") or cfg.get("bot_id") or "").strip() or None
+    workflow_id = str(
+        cfg.get("workflowId") or cfg.get("workflow_id") or ""
+    ).strip() or None
+    # 兼容：旧配置把工作流 ID 写在 botId
+    if not workflow_id and provider == "coze" and bot_id:
+        workflow_id = bot_id
     parts: list[str] = []
     run_path: str | None = None
     if provider == "coze":
-        parts.append(f"botId={bot_id}" if bot_id else "botId=未配置")
+        parts.append(
+            f"workflowId={workflow_id}" if workflow_id else "workflowId=未配置"
+        )
+        run_path = "/v1/workflow/run"
+        parts.append(f"path={run_path}")
+        if bot_id and bot_id != workflow_id:
+            parts.append(f"botId(可选)={bot_id}")
     elif provider == "dify":
         mode_eff = mode or "chat"
         parts.append(f"mode={mode_eff}")
@@ -232,8 +255,9 @@ def _describe_target(provider: str, cfg: dict[str, Any]) -> dict[str, Any]:
     else:
         parts.append(provider or "unknown")
     return {
-        "mode": mode or ("chat" if provider == "dify" else None),
+        "mode": mode or ("workflow_run" if provider == "coze" else ("chat" if provider == "dify" else None)),
         "botId": bot_id,
+        "workflowId": workflow_id,
         "runPath": run_path,
         "summary": " · ".join(parts),
     }

@@ -159,6 +159,15 @@ export default function AIAssistant() {
 
   useEffect(() => {
     let cancelled = false
+    const loadExternalScenes = () => {
+      void fetchAssistantExternalScenes()
+        .then((res) => {
+          if (!cancelled) setExternalScenes(res.list)
+        })
+        .catch(() => {
+          if (!cancelled) setExternalScenes([])
+        })
+    }
     void fetchAgentCollabPolicy()
       .then((policy) => {
         if (!cancelled) setCollabEnabled(policy.enabled)
@@ -166,15 +175,14 @@ export default function AIAssistant() {
       .catch(() => {
         if (!cancelled) setCollabEnabled(false)
       })
-    void fetchAssistantExternalScenes()
-      .then((res) => {
-        if (!cancelled) setExternalScenes(res.list)
-      })
-      .catch(() => {
-        if (!cancelled) setExternalScenes([])
-      })
+    loadExternalScenes()
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') loadExternalScenes()
+    }
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       cancelled = true
+      document.removeEventListener('visibilitychange', onVisible)
     }
   }, [])
 

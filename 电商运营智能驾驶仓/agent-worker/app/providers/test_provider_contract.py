@@ -51,7 +51,7 @@ class ProviderContractTests(unittest.TestCase):
         self.assertEqual(merged.get("apiBase"), "https://example.com/v1")
         coze_merged = merge_provider_credentials(
             "coze",
-            {"botId": "b1"},
+            {"workflowId": "wf-1"},
             {"cozeApiKey": "pat-1", "cozeApiBase": "https://api.coze.com"},
         )
         self.assertEqual(coze_merged.get("apiKey"), "pat-1")
@@ -113,45 +113,17 @@ class ProviderContractTests(unittest.TestCase):
             with patch("app.providers.coze.httpx.AsyncClient") as client_cls:
                 client = AsyncMock()
 
-                create_resp = AsyncMock()
-                create_resp.status_code = 200
-                create_resp.json = lambda: {
+                run_resp = AsyncMock()
+                run_resp.status_code = 200
+                run_resp.json = lambda: {
                     "code": 0,
-                    "data": {
-                        "id": "chat-1",
-                        "conversation_id": "conv-1",
-                        "status": "in_progress",
-                    },
-                }
-
-                retrieve_resp = AsyncMock()
-                retrieve_resp.status_code = 200
-                retrieve_resp.json = lambda: {
-                    "code": 0,
-                    "data": {
-                        "id": "chat-1",
-                        "conversation_id": "conv-1",
-                        "status": "completed",
-                    },
-                }
-
-                messages_resp = AsyncMock()
-                messages_resp.status_code = 200
-                messages_resp.json = lambda: {
-                    "code": 0,
-                    "data": [
-                        {
-                            "type": "answer",
-                            "role": "assistant",
-                            "content": "Coze 建议优化主图",
-                        }
-                    ],
+                    "data": '{"output":"Coze 建议优化主图"}',
+                    "execute_id": "exec-1",
+                    "debug_url": "https://www.coze.cn/work_flow?execute_id=exec-1",
                 }
 
                 client.__aenter__.return_value = client
-                client.request = AsyncMock(
-                    side_effect=[create_resp, retrieve_resp, messages_resp]
-                )
+                client.request = AsyncMock(side_effect=[run_resp])
                 client_cls.return_value = client
 
                 result = await provider.invoke(
@@ -163,14 +135,19 @@ class ProviderContractTests(unittest.TestCase):
                         provider_config={
                             "apiKey": "pat-xxx",
                             "apiBase": "https://api.coze.cn",
-                            "botId": "bot-1",
-                            "pollIntervalSeconds": 0.01,
+                            "workflowId": "wf-1",
                         },
                     )
                 )
                 self.assertIn("主图", result.content)
                 self.assertEqual(result.provider_meta.get("provider"), "coze")
-                self.assertEqual(result.provider_meta.get("externalRunId"), "chat-1")
+                self.assertEqual(result.provider_meta.get("externalRunId"), "exec-1")
+                self.assertEqual(result.provider_meta.get("mode"), "workflow_run")
+                # 确认走 workflow/run
+                call_args = client.request.await_args
+                self.assertIn("/v1/workflow/run", call_args.args[1])
+                body = call_args.kwargs.get("json") or {}
+                self.assertEqual(body.get("workflow_id"), "wf-1")
 
         asyncio.run(_run())
 
