@@ -1,9 +1,16 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { UsersService } from '../users/users.service';
 import { parseExpiresInToSeconds } from './jwt-expires.util';
+
+const BCRYPT_COST_FACTOR = 10;
+const MIN_NEW_PASSWORD_LENGTH = 8;
 
 export interface JwtPayload {
   sub: number;
@@ -67,5 +74,37 @@ export class AuthService {
       displayName: user.displayName,
       roleCodes: user.roleCodes,
     };
+  }
+
+  async changePassword(
+    userId: number,
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<{ success: true }> {
+    const trimmedCurrentPassword = currentPassword.trim();
+    const trimmedNewPassword = newPassword.trim();
+    if (trimmedNewPassword.length < MIN_NEW_PASSWORD_LENGTH) {
+      throw new BadRequestException(`新密码至少 ${MIN_NEW_PASSWORD_LENGTH} 位`);
+    }
+    if (trimmedCurrentPassword === trimmedNewPassword) {
+      throw new BadRequestException('新密码不能与当前密码相同');
+    }
+
+    const user = await this.usersService.findActiveByIdWithPassword(userId);
+    if (!user) {
+      throw new UnauthorizedException('登录已失效');
+    }
+
+    const currentMatched = await bcrypt.compare(
+      trimmedCurrentPassword,
+      user.passwordHash,
+    );
+    if (!currentMatched) {
+      throw new BadRequestException('当前密码不正确');
+    }
+
+    const passwordHash = await bcrypt.hash(trimmedNewPassword, BCRYPT_COST_FACTOR);
+    await this.usersService.updatePasswordHash(userId, passwordHash);
+    return { success: true };
   }
 }

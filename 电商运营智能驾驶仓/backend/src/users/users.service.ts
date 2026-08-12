@@ -61,6 +61,24 @@ export class UsersService {
     };
   }
 
+  async findActiveByIdWithPassword(userId: number): Promise<AuthUserView | null> {
+    const user = await this.userRepository.findOne({
+      where: { id: String(userId), status: 1 },
+      relations: { userRoles: { role: true } },
+    });
+    return user ? this.toAuthUserView(user) : null;
+  }
+
+  async updatePasswordHash(userId: number, passwordHash: string): Promise<void> {
+    const result = await this.userRepository.update(
+      { id: String(userId), status: 1 },
+      { passwordHash, updatedAt: new Date() },
+    );
+    if (!result.affected) {
+      throw new NotFoundException('用户不存在或已停用');
+    }
+  }
+
   async listUsers(params: {
     keyword?: string;
     page: number;

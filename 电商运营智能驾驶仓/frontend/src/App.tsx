@@ -80,7 +80,7 @@ function AppRoutes() {
         <Route
           path="settings"
           element={(
-            <ProtectedRoute roles={['admin']}>
+            <ProtectedRoute roles={['operator', 'ops_lead', 'admin', 'boss']}>
               <Settings />
             </ProtectedRoute>
           )}

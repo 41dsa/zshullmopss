@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react'
-import { Navigate, useNavigate } from 'react-router-dom'
+import { useEffect, useState, type FormEvent } from 'react'
+import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/auth/AuthContext'
 import { USE_MOCK } from '@/lib/api'
 
@@ -10,21 +10,69 @@ const DEMO_ACCOUNTS = [
   { username: 'boss1', role: '老板' },
 ]
 
+const LOGIN_PREFILL_STORAGE_KEY = 'cockpit_login_prefill'
+
+interface LoginLocationState {
+  tip?: string
+  username?: string
+  password?: string
+}
+
+function readLoginLocationState(state: unknown): LoginLocationState {
+  if (!state || typeof state !== 'object') return {}
+  const record = state as Record<string, unknown>
+  return {
+    tip: typeof record.tip === 'string' ? record.tip : '',
+    username: typeof record.username === 'string' ? record.username : '',
+    password: typeof record.password === 'string' ? record.password : '',
+  }
+}
+
+function readLoginPrefill(locationState: unknown): LoginLocationState {
+  const fromRoute = readLoginLocationState(locationState)
+  if (fromRoute.username || fromRoute.password) {
+    sessionStorage.removeItem(LOGIN_PREFILL_STORAGE_KEY)
+    return fromRoute
+  }
+  try {
+    const raw = sessionStorage.getItem(LOGIN_PREFILL_STORAGE_KEY)
+    if (!raw) return {}
+    sessionStorage.removeItem(LOGIN_PREFILL_STORAGE_KEY)
+    return readLoginLocationState(JSON.parse(raw) as unknown)
+  } catch {
+    sessionStorage.removeItem(LOGIN_PREFILL_STORAGE_KEY)
+    return {}
+  }
+}
+
 export default function Login() {
-  const { login, isAuthenticated } = useAuth()
+  const { login, logout, isAuthenticated } = useAuth()
   const navigate = useNavigate()
-  const [username, setUsername] = useState('liujie')
-  const [password, setPassword] = useState('Passw0rd!')
+  const location = useLocation()
+  const [initialPrefill] = useState(() => readLoginPrefill(location.state))
+  const hasPrefill = Boolean(initialPrefill.username || initialPrefill.password)
+  const [username, setUsername] = useState(initialPrefill.username || '')
+  const [password, setPassword] = useState(initialPrefill.password || '')
   const [error, setError] = useState('')
+  const [tip, setTip] = useState(initialPrefill.tip || '')
   const [loading, setLoading] = useState(false)
 
-  if (isAuthenticated) {
+  // 仅挂载时清掉改密跳转残留会话；不可依赖 isAuthenticated，否则登录成功会被立刻 logout
+  useEffect(() => {
+    if (hasPrefill) {
+      logout()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only
+  }, [])
+
+  if (isAuthenticated && !hasPrefill) {
     return <Navigate to="/" replace />
   }
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
     setError('')
+    setTip('')
     setLoading(true)
     try {
       await login(username.trim(), password)
@@ -75,7 +123,16 @@ export default function Login() {
             />
           </div>
 
-          {error ? <div className="text-[12px] text-[#dc2626] bg-[#fff1f2] border border-[#fecdd3] rounded-lg px-3 py-2">{error}</div> : null}
+          {tip ? (
+            <div className="text-[12px] text-[#16a34a] bg-[#f0fdf4] border border-[#bbf7d0] rounded-lg px-3 py-2">
+              {tip}
+            </div>
+          ) : null}
+          {error ? (
+            <div className="text-[12px] text-[#dc2626] bg-[#fff1f2] border border-[#fecdd3] rounded-lg px-3 py-2">
+              {error}
+            </div>
+          ) : null}
 
           <button
             type="submit"
@@ -87,7 +144,9 @@ export default function Login() {
         </form>
 
         <div className="mt-6 pt-4 border-t border-[#f3f4f6]">
-          <div className="text-[11px] text-[#9ca3af] mb-2">演示账号（密码均为 Passw0rd!）</div>
+          <div className="text-[11px] text-[#9ca3af] mb-2">
+            演示账号快捷填入用户名（默认密码 Passw0rd!；若已改密请手动输入）
+          </div>
           <div className="grid grid-cols-2 gap-2">
             {DEMO_ACCOUNTS.map((account) => (
               <button
@@ -95,7 +154,9 @@ export default function Login() {
                 type="button"
                 onClick={() => {
                   setUsername(account.username)
-                  setPassword('Passw0rd!')
+                  setPassword('')
+                  setError('')
+                  setTip(`已填入用户名 ${account.username}，请输入该账号密码`)
                 }}
                 className="text-left text-[11px] px-2.5 py-2 rounded-md border border-[#e5e7eb] hover:border-[#2563eb] hover:bg-[#eff6ff] transition-colors"
               >

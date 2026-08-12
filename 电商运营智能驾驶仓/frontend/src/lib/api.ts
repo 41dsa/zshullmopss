@@ -76,6 +76,34 @@ export async function loginRequest(username: string, password: string): Promise<
   return { accessToken: response.accessToken, user: response.user }
 }
 
+export async function changePasswordRequest(
+  currentPassword: string,
+  newPassword: string,
+): Promise<{ success: true }> {
+  if (USE_MOCK) {
+    await delay(300)
+    const stored = getStoredUser()
+    if (!stored) throw new Error('未登录')
+    const account = MOCK_USERS[stored.username]
+    if (!account || account.password !== currentPassword) {
+      throw new Error('当前密码不正确')
+    }
+    if (newPassword.trim().length < 8) {
+      throw new Error('新密码至少 8 位')
+    }
+    if (currentPassword === newPassword.trim()) {
+      throw new Error('新密码不能与当前密码相同')
+    }
+    account.password = newPassword.trim()
+    return { success: true }
+  }
+
+  return request<{ success: true }>('/api/v1/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword, newPassword }),
+  })
+}
+
 export async function fetchMe(): Promise<AuthUser> {
   if (USE_MOCK) {
     const user = getStoredUser()
@@ -3025,14 +3053,24 @@ async function request<T>(path: string, options: RequestInit & { auth?: boolean 
     throw new Error('无法连接后端服务，请确认已执行 npm run start:dev')
   }
 
+  const contentType = response.headers.get('content-type') || ''
+  const isJson = contentType.includes('application/json')
+  const envelope = isJson
+    ? ((await response.json()) as ApiEnvelope<T>)
+    : null
+
   if (response.status === 401) {
-    clearSession()
-    window.location.href = '/login'
-    throw new Error('登录已过期')
+    const isLoginRequest = path.includes('/auth/login')
+    const isChangePasswordRequest = path.includes('/auth/change-password')
+    if (!isLoginRequest && !isChangePasswordRequest) {
+      clearSession()
+      window.location.href = '/login'
+      throw new Error(envelope?.message || '登录已过期')
+    }
+    throw new Error(envelope?.message || (isLoginRequest ? '用户名或密码错误' : '当前密码不正确'))
   }
 
-  const contentType = response.headers.get('content-type') || ''
-  if (!contentType.includes('application/json')) {
+  if (!isJson || !envelope) {
     throw new Error(
       response.status >= 500
         ? '后端服务未就绪或代理失败，请确认 Nest 已启动（端口 3000）'
@@ -3040,7 +3078,6 @@ async function request<T>(path: string, options: RequestInit & { auth?: boolean 
     )
   }
 
-  const envelope = (await response.json()) as ApiEnvelope<T>
   if (envelope.code !== 0) {
     throw new Error(envelope.message || '请求失败')
   }

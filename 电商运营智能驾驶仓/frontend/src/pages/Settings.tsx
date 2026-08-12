@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/auth/AuthContext'
 import {
   fetchAiConfig,
@@ -8,6 +8,7 @@ import {
   fetchPlatformConnections,
   fetchPlatformSyncJob,
   fetchUsers,
+  changePasswordRequest,
   saveAiConfig,
   savePlatformConnection,
   triggerPlatformSync,
@@ -103,7 +104,7 @@ function formatSyncJobLine(job: PlatformSyncJobView): string {
   return `#${job.jobId} ${title} · ${syncJobStatusLabel(job.status)}`
 }
 
-type SettingsTab = 'platform' | 'members' | 'ai' | 'agents' | 'audit'
+type SettingsTab = 'account' | 'platform' | 'members' | 'ai' | 'agents' | 'audit'
 
 const ALL_ROLES: { code: RoleCode; label: string }[] = [
   { code: 'operator', label: '运营人员' },
@@ -114,6 +115,7 @@ const ALL_ROLES: { code: RoleCode; label: string }[] = [
 
 function parseSettingsTab(raw: string | null): SettingsTab {
   if (
+    raw === 'account' ||
     raw === 'members' ||
     raw === 'ai' ||
     raw === 'agents' ||
@@ -122,7 +124,7 @@ function parseSettingsTab(raw: string | null): SettingsTab {
   ) {
     return raw
   }
-  return 'platform'
+  return 'account'
 }
 
 function roleLabel(code: RoleCode | string): string {
@@ -141,6 +143,7 @@ function platformLabel(code: string): string {
 
 /**
  * 系统设置入口页。
+ * 「账号安全」Tab：修改登录密码，全员可用。
  * 「平台连接」Tab：复用 /platform/*，仅 admin。
  * 「权限管理」Tab：复用 /users*，仅 admin。
  * 「AI 配置」Tab：复用 /settings/ai-config，仅 admin。
@@ -148,10 +151,20 @@ function platformLabel(code: string): string {
  * 「审计日志」Tab：复用 /settings/audit-logs，仅 admin。
  */
 export default function Settings() {
-  const { hasRole } = useAuth()
+  const { hasRole, user } = useAuth()
   const isAdmin = hasRole('admin')
   const [searchParams, setSearchParams] = useSearchParams()
-  const [tab, setTab] = useState<SettingsTab>(() => parseSettingsTab(searchParams.get('tab')))
+  const navigate = useNavigate()
+  const [tab, setTab] = useState<SettingsTab>(() => {
+    const fromQuery = parseSettingsTab(searchParams.get('tab'))
+    if (!hasRole('admin') && fromQuery !== 'account') return 'account'
+    return fromQuery
+  })
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [changingPassword, setChangingPassword] = useState(false)
+  const [passwordError, setPasswordError] = useState('')
   const [platformCode, setPlatformCode] = useState('douyin')
   const [storeName, setStoreName] = useState('驾驶舱官方旗舰店')
   const [credential, setCredential] = useState('')
@@ -233,6 +246,7 @@ export default function Settings() {
   const connectionStatus = connection?.connectionStatus === 'connected' ? 'connected' : 'disconnected'
 
   const tabs: { id: SettingsTab; label: string; adminOnly?: boolean }[] = [
+    { id: 'account', label: '账号安全' },
     { id: 'platform', label: '平台连接', adminOnly: true },
     { id: 'members', label: '权限管理', adminOnly: true },
     { id: 'ai', label: 'AI 配置', adminOnly: true },
@@ -245,6 +259,7 @@ export default function Settings() {
   const switchTab = (next: SettingsTab) => {
     setTab(next)
     setSavedTip('')
+    setPasswordError('')
     const nextParams = new URLSearchParams(searchParams)
     nextParams.set('tab', next)
     setSearchParams(nextParams, { replace: true })
@@ -252,8 +267,58 @@ export default function Settings() {
 
   useEffect(() => {
     const fromQuery = parseSettingsTab(searchParams.get('tab'))
+    if (!isAdmin && fromQuery !== 'account') {
+      setTab('account')
+      const nextParams = new URLSearchParams(searchParams)
+      nextParams.set('tab', 'account')
+      setSearchParams(nextParams, { replace: true })
+      return
+    }
     setTab(fromQuery)
-  }, [searchParams])
+  }, [searchParams, isAdmin, setSearchParams])
+
+  async function handleChangePassword() {
+    setPasswordError('')
+    setSavedTip('')
+    const trimmedNew = newPassword.trim()
+    const trimmedConfirm = confirmPassword.trim()
+    if (!currentPassword) {
+      setPasswordError('请输入当前密码')
+      return
+    }
+    if (trimmedNew.length < 8) {
+      setPasswordError('新密码至少 8 位')
+      return
+    }
+    if (trimmedNew !== trimmedConfirm) {
+      setPasswordError('两次输入的新密码不一致')
+      return
+    }
+    if (currentPassword === trimmedNew) {
+      setPasswordError('新密码不能与当前密码相同')
+      return
+    }
+    setChangingPassword(true)
+    try {
+      const usernameForLogin = user?.username || ''
+      await changePasswordRequest(currentPassword, trimmedNew)
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      const loginPrefill = {
+        tip: `密码已更新，已填入账号 ${usernameForLogin}，可直接登录`,
+        username: usernameForLogin,
+        password: trimmedNew,
+      }
+      // 先写入再跳转：避免 logout 触发守卫无 state 跳登录页把回填冲掉
+      sessionStorage.setItem('cockpit_login_prefill', JSON.stringify(loginPrefill))
+      navigate('/login', { replace: true, state: loginPrefill })
+    } catch (error) {
+      setPasswordError(error instanceof Error ? error.message : '修改密码失败')
+    } finally {
+      setChangingPassword(false)
+    }
+  }
 
   useEffect(() => {
     if (!isAdmin || tab !== 'members') return
@@ -754,9 +819,58 @@ export default function Settings() {
         </div>
       ) : null}
 
-      {!isAdmin ? (
-        <div className="bg-white border border-[#e5e7eb] rounded-xl p-8 text-center text-[13px] text-[#6b7280]">
-          系统设置（平台连接、权限管理等）仅管理员可访问。
+      {tab === 'account' ? (
+        <div className="bg-white border border-[#e5e7eb] rounded-xl p-5 space-y-4 max-w-lg">
+          <div>
+            <div className="text-[14px] font-semibold text-[#0f1117]">修改登录密码</div>
+            <div className="text-[12px] text-[#6b7280] mt-1">
+              当前账号：{user?.username || '-'}（{user?.displayName || '-'}）
+            </div>
+          </div>
+          {passwordError ? (
+            <div className="text-[12px] text-[#dc2626] bg-[#fff1f2] border border-[#fecdd3] rounded-lg px-3 py-2">
+              {passwordError}
+            </div>
+          ) : null}
+          <label className="block space-y-1.5">
+            <span className="text-[12px] text-[#6b7280]">当前密码</span>
+            <input
+              type="password"
+              value={currentPassword}
+              onChange={(event) => setCurrentPassword(event.target.value)}
+              autoComplete="current-password"
+              className="w-full h-9 px-3 rounded-lg border border-[#e5e7eb] text-[13px] outline-none focus:border-[#2563eb]"
+            />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="text-[12px] text-[#6b7280]">新密码（至少 8 位）</span>
+            <input
+              type="password"
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+              autoComplete="new-password"
+              className="w-full h-9 px-3 rounded-lg border border-[#e5e7eb] text-[13px] outline-none focus:border-[#2563eb]"
+            />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="text-[12px] text-[#6b7280]">确认新密码</span>
+            <input
+              type="password"
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+              autoComplete="new-password"
+              className="w-full h-9 px-3 rounded-lg border border-[#e5e7eb] text-[13px] outline-none focus:border-[#2563eb]"
+            />
+          </label>
+          <button
+            type="button"
+            disabled={changingPassword}
+            onClick={() => void handleChangePassword()}
+            className="h-9 px-4 rounded-lg bg-[#2563eb] text-white text-[13px] font-medium disabled:opacity-60"
+          >
+            {changingPassword ? '保存中...' : '保存新密码'}
+          </button>
+          <div className="text-[11px] text-[#9ca3af]">深链 /settings?tab=account；接口 POST /auth/change-password</div>
         </div>
       ) : null}
 
