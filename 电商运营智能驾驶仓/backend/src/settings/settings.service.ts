@@ -879,7 +879,12 @@ export class SettingsService {
       const credentialsKey = this.configService.getOrThrow<string>('CREDENTIALS_KEY');
       return decryptCredential(stored, credentialsKey);
     } catch {
-      return stored;
+      // CREDENTIALS_KEY 轮换后旧密文解不开时，禁止把密文当 Token 外发（否则 Coze/Dify 报 401）
+      const trimmed = stored.trim();
+      if (/^(pat_|sat_|app-)/i.test(trimmed)) {
+        return trimmed;
+      }
+      return '';
     }
   }
 
